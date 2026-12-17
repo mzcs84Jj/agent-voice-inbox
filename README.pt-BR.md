@@ -99,6 +99,24 @@ clara ou quando você disser "pode passar pra próxima". "Repete", "volta",
 Dica: dite em português mesmo, com os nomes técnicos em inglês. Confira
 nomes, números e caminhos antes do Enter.
 
+## Codex (macOS)
+
+O repositório também inclui uma integração para Codex: o hook `Stop` lê o
+`AUDIO_BRIEF` da resposta final e o fala com a voz do sistema; o hook
+`PermissionRequest` avisa quando o Codex pede aprovação.
+
+```bash
+bash install-mac-codex.sh
+```
+
+O instalador preserva seus hooks e instruções globais existentes em
+`~/.codex/`, criando backup antes de editar. Ele adiciona a instrução de brief
+ao `AGENTS.md` global, portanto vale para sessões novas do Codex. Em uma nova
+sessão, rode `/hooks` e revise/confie nos hooks locais antes de usá-los.
+
+O Codex não oferece o mesmo lembrete de inatividade do Claude Code. Os controles
+de voz são os mesmos, agora sob `~/.codex/hooks/speak-brief.py`.
+
 ## Limitações
 
 - O caminho polido hoje é macOS. O script tem ramos para Windows

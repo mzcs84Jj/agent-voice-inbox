@@ -127,6 +127,24 @@ Tip: dictate in your own language, keeping technical names in English.
 Glance at names, numbers, and paths before pressing Enter — that's where
 transcription trips.
 
+## Codex (macOS)
+
+The repository also includes a Codex integration: the `Stop` hook reads the
+final response's `AUDIO_BRIEF` and speaks it with the system voice; the
+`PermissionRequest` hook announces when Codex asks for approval.
+
+```bash
+bash install-mac-codex.sh
+```
+
+The installer preserves existing global hooks and instructions in `~/.codex/`,
+creating a backup before editing. It adds the brief instruction to global
+`AGENTS.md`, so it applies to new Codex sessions. In a new session, run
+`/hooks` and review/trust the local hooks before using them.
+
+Codex does not have the same idle reminder available in Claude Code. Voice
+controls are the same, now under `~/.codex/hooks/speak-brief.py`.
+
 ## Limitations
 
 - macOS is the polished path today. The script also has Windows

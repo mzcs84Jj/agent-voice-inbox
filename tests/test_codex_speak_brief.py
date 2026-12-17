@@ -15,11 +15,11 @@ class CodexVoiceBriefTests(unittest.TestCase):
     def test_extracts_audio_brief(self):
         message = """Resposta visível.
 <!-- AUDIO_BRIEF -->
-Resultado: pronto. Preciso de você: confirmar.
+Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco relevante.
 <!-- /AUDIO_BRIEF -->"""
         self.assertEqual(
             voice_brief.extract_brief(message),
-            "Resultado: pronto. Preciso de você: confirmar.",
+            "Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco relevante.",
         )
 
     def test_question_round_is_silent(self):
@@ -32,14 +32,6 @@ Pergunta.
 
     def test_no_audio_marker_is_silent(self):
         self.assertEqual(voice_brief.extract_brief("Resposta.\n<!-- NO_AUDIO -->"), "")
-
-    def test_nothing_needed_is_removed_from_spoken_brief(self):
-        brief = "Risco ou atenção: revise os testes. Preciso de você: nada por agora."
-        self.assertEqual(voice_brief.speech_text(brief), "Risco ou atenção: revise os testes.")
-
-    def test_action_needed_is_spoken(self):
-        brief = "Risco ou atenção: sem risco relevante. Preciso de você: confirmar o plano."
-        self.assertEqual(voice_brief.speech_text(brief), brief)
 
     def test_automatic_speech_receives_its_own_brief(self):
         original = (

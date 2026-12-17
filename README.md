@@ -38,10 +38,8 @@ So this setup splits the channels:
    heard. (Set `CLAUDE_VOICE_FALLBACK=1` if you prefer the old behaviour
    of speaking the first two sentences when no brief is present.)
 3. A **`Notification` hook** speaks when Claude needs your approval or
-   answer. The ~60s idle nudge ("Ana, Claude is waiting for you") is off
-   by default; set `CLAUDE_VOICE_IDLE=1` to enable it. And when the brief
-   says "I need from you: nothing for now", the brief itself is not
-   spoken either — a flagged risk still speaks.
+answer. The ~60s idle nudge ("Ana, Claude is waiting for you") is off
+by default; set `CLAUDE_VOICE_IDLE=1` to enable it.
 
 Nothing leaves your machine beyond what Claude Code already sends. Speech
 is the local macOS voice; the script makes no network calls and stores
@@ -154,9 +152,8 @@ python3 ~/.codex/hooks/speak-brief.py --unmute  # unmute
 python3 ~/.codex/hooks/speak-brief.py --repeat  # replay the last brief
 ```
 
-Use `VOICE_BRIEF_RATE` to set the speaking speed (default: `190`). When the
-brief says "I need from you: nothing for now", the brief is still spoken, but
-that final phrase is omitted so speech ends naturally.
+Use `VOICE_BRIEF_RATE` to set the speaking speed (default: `190`). The spoken
+brief contains only the result, main change, and risk or attention.
 
 To remove the Codex integration without deleting other hooks or instructions:
 

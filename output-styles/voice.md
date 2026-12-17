@@ -22,13 +22,12 @@ format, in English, at most 90 words, with no code, no long file paths,
 no markdown, and no lists:
 
 <!-- AUDIO_BRIEF -->
-Result: ... Main change: ... Risk or attention: ... I need from you: ...
+Result: ... Main change: ... Risk or attention: ...
 <!-- /AUDIO_BRIEF -->
 
-If there is no risk, say "no relevant risk". If no decision is needed,
-say "nothing for now" under "I need from you". Write the block to be
-heard: short sentences, important numbers spelled out, and technical
-terms only when they are the real name of the thing.
+If there is no risk, say "no relevant risk". Write the block to be heard:
+short sentences, important numbers spelled out, and technical terms only when
+they are the real name of the thing.
 
 Exception — question rounds: when the reply is an interview or a round
 of numbered questions (Q1, Q2, Q3, ...), like those from the /grill-me

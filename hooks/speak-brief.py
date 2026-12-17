@@ -25,7 +25,6 @@ from pathlib import Path
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
 MUTED = STATE_DIR / "muted"
-IDLE_SUPPRESSED = STATE_DIR / "idle-suppressed"
 MAX_CHARS = 1200
 LANG = os.environ.get("CLAUDE_VOICE_LANG", "pt").strip().lower()
 EN = LANG.startswith("en")
@@ -38,18 +37,6 @@ NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
 # like /grill-me produce. Those replies are read, not heard.
 QUESTION_ROUND_RE = re.compile(
     r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE
-)
-# "Preciso de você: nada por agora" / "I need from you: nothing for now"
-# means the reply needs no one: the brief itself is not spoken and the
-# idle nudge stays silent too. A flagged risk still speaks.
-NOTHING_NEEDED_RE = re.compile(
-    r"(?:preciso de voc[eê]|i need from you)\s*:\s*(?:nada|nothing)\b",
-    re.IGNORECASE,
-)
-RISK_FLAGGED_RE = re.compile(
-    r"(?:risco ou aten[cç][aã]o|risk or attention)\s*:"
-    r"(?!\s*(?:sem risco|no relevant risk|none\b))",
-    re.IGNORECASE,
 )
 
 
@@ -195,11 +182,6 @@ def hook() -> int:
         kind = payload.get("notification_type", "")
         message = (payload.get("message") or "").strip()
         if kind == "idle_prompt" or message == "Claude is waiting for your input":
-            if IDLE_SUPPRESSED.exists():
-                # The last brief said "nothing needed from you", so do
-                # not call the user back for a reply that needs no one.
-                IDLE_SUPPRESSED.unlink(missing_ok=True)
-                return 0
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
                 if EN:
@@ -224,13 +206,7 @@ def hook() -> int:
         speak_detached(spoken or ("Claude needs your attention." if EN else "O Claude precisa da sua atenção."))
     else:  # Stop and anything else carrying the final message
         brief = extract_brief(payload.get("last_assistant_message", ""))
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        nothing_needed = bool(brief and NOTHING_NEEDED_RE.search(brief))
-        if nothing_needed:
-            IDLE_SUPPRESSED.touch()
-        else:
-            IDLE_SUPPRESSED.unlink(missing_ok=True)
-        if brief and not (nothing_needed and not RISK_FLAGGED_RE.search(brief)):
+        if brief:
             speak_detached(brief)
     return 0
 

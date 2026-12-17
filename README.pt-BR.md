@@ -34,11 +34,9 @@ precisa dos seus olhos, precisa de uma decisão.
    escrito. (`CLAUDE_VOICE_FALLBACK=1` restaura o comportamento antigo de
    falar as duas primeiras frases quando não há resumo.)
 3. Um **hook `Notification`** fala quando o Claude precisa da sua
-   aprovação ou resposta. O lembrete de espera depois de ~60 segundos
-   ("Ana, o Claude está esperando você") vem desligado; ligue com
-   `CLAUDE_VOICE_IDLE=1` se quiser. E quando o resumo diz "Preciso de
-   você: nada por agora", nem o resumo é falado — com risco sinalizado,
-   ele fala mesmo assim.
+aprovação ou resposta. O lembrete de espera depois de ~60 segundos
+("Ana, o Claude está esperando você") vem desligado; ligue com
+`CLAUDE_VOICE_IDLE=1` se quiser.
 
 Nada sai da sua máquina além do que o Claude Code já envia. A voz é a
 local do macOS; o script não faz chamadas de rede e guarda só o último
@@ -126,9 +124,8 @@ python3 ~/.codex/hooks/speak-brief.py --unmute  # reativa
 python3 ~/.codex/hooks/speak-brief.py --repeat  # repete o último brief
 ```
 
-Use `VOICE_BRIEF_RATE` para ajustar a velocidade (padrão: `190`). Quando o
-brief disser "Preciso de você: nada por agora", o brief ainda é falado, mas
-essa frase final é omitida para a leitura terminar de forma natural.
+Use `VOICE_BRIEF_RATE` para ajustar a velocidade (padrão: `190`). O brief
+falado contém apenas resultado, mudança principal e risco ou atenção.
 
 Para remover a integração do Codex sem apagar outros hooks ou instruções:
 

@@ -22,12 +22,11 @@ formato, em português, com no máximo 90 palavras, sem código, sem caminhos
 de arquivo longos, sem markdown e sem listas:
 
 <!-- AUDIO_BRIEF -->
-Resultado: ... Mudança principal: ... Risco ou atenção: ... Preciso de você: ...
+Resultado: ... Mudança principal: ... Risco ou atenção: ...
 <!-- /AUDIO_BRIEF -->
 
-Se não houver risco, diga "sem risco relevante". Se não precisar de decisão,
-diga "nada por agora" em "Preciso de você". Escreva o bloco para ser ouvido:
-frases curtas, números por extenso quando forem importantes, e termos
+Se não houver risco, diga "sem risco relevante". Escreva o bloco para ser
+ouvido: frases curtas, números por extenso quando forem importantes, e termos
 técnicos em inglês apenas quando forem o nome real da coisa.
 
 Exceção — rodadas de perguntas: quando a resposta for uma entrevista ou

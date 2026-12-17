@@ -147,6 +147,23 @@ using them in other clients.
 Codex does not have the same idle reminder available in Claude Code. Voice
 controls are the same, now under `~/.codex/hooks/speak-brief.py`.
 
+```bash
+python3 ~/.codex/hooks/speak-brief.py --status  # current state and last brief
+python3 ~/.codex/hooks/speak-brief.py --mute    # mute
+python3 ~/.codex/hooks/speak-brief.py --unmute  # unmute
+python3 ~/.codex/hooks/speak-brief.py --repeat  # replay the last brief
+```
+
+Use `VOICE_BRIEF_RATE` to set the speaking speed (default: `190`). When the
+brief says "I need from you: nothing for now", it stays silent even if it
+contains a risk note; the summary remains visible in chat.
+
+To remove the Codex integration without deleting other hooks or instructions:
+
+```bash
+bash uninstall-mac-codex.sh
+```
+
 ## Limitations
 
 - macOS is the polished path today. The script also has Windows

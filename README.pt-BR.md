@@ -119,6 +119,23 @@ uma única vez antes de usá-los nos demais clientes.
 O Codex não oferece o mesmo lembrete de inatividade do Claude Code. Os controles
 de voz são os mesmos, agora sob `~/.codex/hooks/speak-brief.py`.
 
+```bash
+python3 ~/.codex/hooks/speak-brief.py --status  # estado atual e último brief
+python3 ~/.codex/hooks/speak-brief.py --mute    # silencia
+python3 ~/.codex/hooks/speak-brief.py --unmute  # reativa
+python3 ~/.codex/hooks/speak-brief.py --repeat  # repete o último brief
+```
+
+Use `VOICE_BRIEF_RATE` para ajustar a velocidade (padrão: `190`). Quando o
+brief disser "Preciso de você: nada por agora", ele fica silencioso, inclusive
+se houver uma observação de risco; o resumo continua visível no chat.
+
+Para remover a integração do Codex sem apagar outros hooks ou instruções:
+
+```bash
+bash uninstall-mac-codex.sh
+```
+
 ## Limitações
 
 - O caminho polido hoje é macOS. O script tem ramos para Windows

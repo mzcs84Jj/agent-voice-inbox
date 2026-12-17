@@ -22,10 +22,6 @@ BRIEF_RE = re.compile(r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->",
 NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
 QUESTION_ROUND_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE)
 NOTHING_NEEDED_RE = re.compile(r"preciso de voc[eê]\s*:\s*nada\b", re.IGNORECASE)
-RISK_FLAGGED_RE = re.compile(
-    r"risco ou aten[cç][aã]o\s*:(?!\s*(?:sem risco(?: relevante)?|nenhum)\b)",
-    re.IGNORECASE,
-)
 
 
 def clean(text: str) -> str:
@@ -53,7 +49,8 @@ def speak(text: str) -> None:
         print(text, file=sys.stderr)
         return
     if platform.system() == "Darwin":
-        subprocess.run(["say", "-r", os.environ.get("CLAUDE_VOICE_RATE", "190")], input=text, text=True)
+        rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
+        subprocess.run(["say", "-r", rate], input=text, text=True)
 
 
 def speak_detached(text: str, remember: bool = True) -> None:
@@ -71,6 +68,11 @@ def speak_detached(text: str, remember: bool = True) -> None:
     )
 
 
+def should_speak(brief: str) -> bool:
+    """Only interrupt when the agent explicitly needs the user's attention."""
+    return bool(brief) and not NOTHING_NEEDED_RE.search(brief)
+
+
 def handle_hook() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -85,7 +87,7 @@ def handle_hook() -> None:
     brief = extract_brief(payload.get("last_assistant_message", ""))
     if not brief:
         return
-    if NOTHING_NEEDED_RE.search(brief) and not RISK_FLAGGED_RE.search(brief):
+    if not should_speak(brief):
         return
     speak_detached(brief)
 
@@ -103,6 +105,10 @@ def main(argv: list[str]) -> int:
     elif "--unmute" in argv:
         MUTED.unlink(missing_ok=True)
         print("Voz ligada.")
+    elif "--status" in argv:
+        state = "desligada" if MUTED.exists() else "ligada"
+        last = "disponível" if LAST_BRIEF.exists() else "nenhum"
+        print(f"Voz {state}. Último brief: {last}.")
     elif "--test" in argv:
         index = argv.index("--test")
         speak(argv[index + 1] if index + 1 < len(argv) else "Teste de voz funcionando.")

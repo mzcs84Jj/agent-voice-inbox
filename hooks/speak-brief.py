@@ -30,7 +30,7 @@ if (SOURCE_HOME / "voice_brief").is_dir():
 elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
-from voice_brief.core import clean, extract_audio_brief, suppresses_audio
+from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -162,6 +162,8 @@ def hook() -> int:
         return 0  # avoid loops
     event = payload.get("hook_event_name", "")
     if event == "Notification":
+        if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
+            return 0
         # Never speak Claude Code's raw (English) notification text.
         # The idle reminder fires ~60s after a reply you have not typed
         # after. It is silent by default; set CLAUDE_VOICE_IDLE=1 if you

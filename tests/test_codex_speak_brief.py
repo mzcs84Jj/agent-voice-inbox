@@ -1,4 +1,6 @@
 import importlib.util
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +14,24 @@ SPEC.loader.exec_module(voice_brief)
 
 
 class CodexVoiceBriefTests(unittest.TestCase):
+    def test_permission_notification_requires_an_activated_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_not_called()
+
+            Path(directory, "AGENTS.md").write_text(
+                "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
+                encoding="utf-8",
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_called_once_with(
+                voice_brief.message(voice_brief.LOCALE, "permission"),
+                remember=False,
+                dedupe_key="PermissionRequest:",
+            )
     def test_extracts_audio_brief(self):
         message = """Resposta visível.
 <!-- AUDIO_BRIEF -->

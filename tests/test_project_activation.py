@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from voice_brief.core import project_is_enabled
+
 
 MODULE_PATH = Path(__file__).parents[1] / "voice_brief" / "project.py"
 SPEC = importlib.util.spec_from_file_location("project_activation", MODULE_PATH)
@@ -51,6 +53,16 @@ class ProjectActivationTests(unittest.TestCase):
             project.enable(root, "claude", "pt-BR")
             project.disable(root, "claude")
             self.assertFalse(target.exists())
+
+    def test_activation_lookup_follows_project_ancestors_and_stops_after_disable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested = root / "src" / "feature"
+            nested.mkdir(parents=True)
+            project.enable(root, "codex", "pt-BR")
+            self.assertTrue(project_is_enabled(nested, "AGENTS.md"))
+            project.disable(root, "codex")
+            self.assertFalse(project_is_enabled(nested, "AGENTS.md"))
 
 
 if __name__ == "__main__":

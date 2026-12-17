@@ -24,7 +24,7 @@ if (SOURCE_HOME / "voice_brief").is_dir():
 elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
-from voice_brief.core import clean, extract_audio_brief
+from voice_brief.core import clean, extract_audio_brief, project_is_enabled
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
@@ -104,6 +104,8 @@ def handle_hook() -> None:
     event = payload.get("hook_event_name", "")
     event_key = f"{event}:{payload.get('turn_id', '')}"
     if event == "PermissionRequest":
+        if not project_is_enabled(payload.get("cwd", ""), "AGENTS.md"):
+            return
         speak_detached(message(LOCALE, "permission"), remember=False, dedupe_key=event_key)
         return
     if event != "Stop" or payload.get("stop_hook_active"):

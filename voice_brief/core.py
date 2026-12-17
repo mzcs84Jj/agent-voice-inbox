@@ -22,9 +22,14 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:MAX_CHARS]
 
 
+def suppresses_audio(message: str) -> bool:
+    message = message or ""
+    return bool(NO_AUDIO_RE.search(message) or len(set(QUESTION_ROUND_RE.findall(message))) >= 2)
+
+
 def extract_audio_brief(message: str) -> str:
     message = message or ""
-    if NO_AUDIO_RE.search(message) or len(set(QUESTION_ROUND_RE.findall(message))) >= 2:
+    if suppresses_audio(message):
         return ""
     match = BRIEF_RE.search(message)
     return clean(match.group(1)) if match else ""

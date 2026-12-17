@@ -30,7 +30,7 @@ if (SOURCE_HOME / "voice_brief").is_dir():
 elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
-from voice_brief.core import clean, extract_audio_brief
+from voice_brief.core import clean, extract_audio_brief, suppresses_audio
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -74,6 +74,8 @@ def extract_brief(message: str) -> str:
     brief = extract_audio_brief(message)
     if brief:
         return brief
+    if suppresses_audio(message):
+        return ""
     if os.environ.get("CLAUDE_VOICE_FALLBACK") == "1":
         plain = clean(message)
         sentences = re.split(r"(?<=[.!?])\s+", plain)
@@ -165,8 +167,8 @@ def hook() -> int:
         # after. It is silent by default; set CLAUDE_VOICE_IDLE=1 if you
         # want to be called back by name.
         kind = payload.get("notification_type", "")
-        message = (payload.get("message") or "").strip()
-        if kind == "idle_prompt" or message == "Claude is waiting for your input":
+        notification_text = (payload.get("message") or "").strip()
+        if kind == "idle_prompt" or notification_text == "Claude is waiting for your input":
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
                 prefix = f"{name}, " if name else ""

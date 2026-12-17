@@ -28,7 +28,10 @@ DUPLICATE_WINDOW_SECONDS = 12
 BRIEF_RE = re.compile(r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->", re.DOTALL)
 NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
 QUESTION_ROUND_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE)
-NOTHING_NEEDED_RE = re.compile(r"preciso de voc[eê]\s*:\s*nada\b", re.IGNORECASE)
+NOTHING_NEEDED_RE = re.compile(
+    r"\s*preciso de voc[eê]\s*:\s*nada(?:\s+por\s+agora)?\s*[.!?]?",
+    re.IGNORECASE,
+)
 
 
 def clean(text: str) -> str:
@@ -101,9 +104,9 @@ def speak_detached(text: str, remember: bool = True, dedupe_key: str = "") -> No
     )
 
 
-def should_speak(brief: str) -> bool:
-    """Only interrupt when the agent explicitly needs the user's attention."""
-    return bool(brief) and not NOTHING_NEEDED_RE.search(brief)
+def speech_text(brief: str) -> str:
+    """Keep the result audible while omitting an unnecessary call to action."""
+    return clean(NOTHING_NEEDED_RE.sub(" ", brief))
 
 
 def handle_hook() -> None:
@@ -121,9 +124,10 @@ def handle_hook() -> None:
     brief = extract_brief(payload.get("last_assistant_message", ""))
     if not brief:
         return
-    if not should_speak(brief):
+    spoken = speech_text(brief)
+    if not spoken:
         return
-    speak_detached(brief, dedupe_key=event_key)
+    speak_detached(spoken, dedupe_key=event_key)
 
 
 def main(argv: list[str]) -> int:

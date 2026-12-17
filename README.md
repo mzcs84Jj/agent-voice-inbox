@@ -155,8 +155,8 @@ python3 ~/.codex/hooks/speak-brief.py --repeat  # replay the last brief
 ```
 
 Use `VOICE_BRIEF_RATE` to set the speaking speed (default: `190`). When the
-brief says "I need from you: nothing for now", it stays silent even if it
-contains a risk note; the summary remains visible in chat.
+brief says "I need from you: nothing for now", the brief is still spoken, but
+that final phrase is omitted so speech ends naturally.
 
 To remove the Codex integration without deleting other hooks or instructions:
 

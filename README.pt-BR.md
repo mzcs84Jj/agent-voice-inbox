@@ -127,8 +127,8 @@ python3 ~/.codex/hooks/speak-brief.py --repeat  # repete o último brief
 ```
 
 Use `VOICE_BRIEF_RATE` para ajustar a velocidade (padrão: `190`). Quando o
-brief disser "Preciso de você: nada por agora", ele fica silencioso, inclusive
-se houver uma observação de risco; o resumo continua visível no chat.
+brief disser "Preciso de você: nada por agora", o brief ainda é falado, mas
+essa frase final é omitida para a leitura terminar de forma natural.
 
 Para remover a integração do Codex sem apagar outros hooks ou instruções:
 

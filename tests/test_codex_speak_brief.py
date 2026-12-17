@@ -33,13 +33,13 @@ Pergunta.
     def test_no_audio_marker_is_silent(self):
         self.assertEqual(voice_brief.extract_brief("Resposta.\n<!-- NO_AUDIO -->"), "")
 
-    def test_nothing_needed_is_silent_even_with_risk(self):
+    def test_nothing_needed_is_removed_from_spoken_brief(self):
         brief = "Risco ou atenção: revise os testes. Preciso de você: nada por agora."
-        self.assertFalse(voice_brief.should_speak(brief))
+        self.assertEqual(voice_brief.speech_text(brief), "Risco ou atenção: revise os testes.")
 
     def test_action_needed_is_spoken(self):
         brief = "Risco ou atenção: sem risco relevante. Preciso de você: confirmar o plano."
-        self.assertTrue(voice_brief.should_speak(brief))
+        self.assertEqual(voice_brief.speech_text(brief), brief)
 
     def test_automatic_speech_receives_its_own_brief(self):
         original = (

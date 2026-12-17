@@ -11,12 +11,19 @@ import platform
 import re
 import subprocess
 import sys
+import time
+from hashlib import sha256
 from pathlib import Path
+
+import fcntl
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
 MUTED = STATE_DIR / "muted"
+RECENT_DELIVERY = STATE_DIR / "recent-delivery.json"
+DELIVERY_LOCK = STATE_DIR / "delivery.lock"
 MAX_CHARS = 1200
+DUPLICATE_WINDOW_SECONDS = 12
 
 BRIEF_RE = re.compile(r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->", re.DOTALL)
 NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
@@ -53,14 +60,40 @@ def speak(text: str) -> None:
         subprocess.run(["say", "-r", rate], input=text, text=True)
 
 
-def speak_detached(text: str, remember: bool = True) -> None:
+def is_recent_delivery(text: str, key: str) -> bool:
+    """Suppress duplicate hook events without suppressing a later manual replay."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    fingerprint = sha256(f"{key}\n{text}".encode("utf-8")).hexdigest()
+    now = time.time()
+    with DELIVERY_LOCK.open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            previous = json.loads(RECENT_DELIVERY.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            previous = {}
+        duplicate = (
+            previous.get("fingerprint") == fingerprint
+            and now - previous.get("timestamp", 0) < DUPLICATE_WINDOW_SECONDS
+        )
+        if not duplicate:
+            RECENT_DELIVERY.write_text(
+                json.dumps({"fingerprint": fingerprint, "timestamp": now}),
+                encoding="utf-8",
+            )
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    return duplicate
+
+
+def speak_detached(text: str, remember: bool = True, dedupe_key: str = "") -> None:
     if not text or MUTED.exists():
         return
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if is_recent_delivery(text, dedupe_key):
+        return
     if remember:
         LAST_BRIEF.write_text(text, encoding="utf-8")
     subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--repeat"],
+        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -79,8 +112,9 @@ def handle_hook() -> None:
     except (json.JSONDecodeError, ValueError):
         return
     event = payload.get("hook_event_name", "")
+    event_key = f"{event}:{payload.get('turn_id', '')}"
     if event == "PermissionRequest":
-        speak_detached("O Codex precisa da sua aprovação.", remember=False)
+        speak_detached("O Codex precisa da sua aprovação.", remember=False, dedupe_key=event_key)
         return
     if event != "Stop" or payload.get("stop_hook_active"):
         return
@@ -89,7 +123,7 @@ def handle_hook() -> None:
         return
     if not should_speak(brief):
         return
-    speak_detached(brief)
+    speak_detached(brief, dedupe_key=event_key)
 
 
 def main(argv: list[str]) -> int:
@@ -99,6 +133,9 @@ def main(argv: list[str]) -> int:
         print("{}")
     elif "--repeat" in argv and LAST_BRIEF.exists():
         speak(LAST_BRIEF.read_text(encoding="utf-8"))
+    elif "--speak" in argv:
+        index = argv.index("--speak")
+        speak(argv[index + 1] if index + 1 < len(argv) else "")
     elif "--mute" in argv:
         MUTED.touch()
         print("Voz desligada.")

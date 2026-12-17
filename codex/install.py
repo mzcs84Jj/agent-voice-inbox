@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge Agent Voice Inbox into the user's Codex hooks and instructions."""
+"""Merge Agent Voice Inbox hooks into the user's Codex configuration."""
 
 import json
 import os
@@ -13,12 +13,14 @@ HOOKS_PATH = ROOT / "hooks.json"
 INSTRUCTIONS_PATH = ROOT / "AGENTS.md"
 COMMAND = "python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --hook"
 LEGACY_COMMAND = "python3 ~/.codex/hooks/speak-brief.py --hook"
+START = "<!-- agent-voice-inbox:start -->"
+END = "<!-- agent-voice-inbox:end -->"
 
 
 def backup(path: Path) -> None:
     target = path.with_suffix(f"{path.suffix}.bak-{int(time.time())}")
     shutil.copy2(path, target)
-    print(f"Backup criado: {target}")
+    print(f"Backed up: {target}")
 
 
 def remove_command(hooks: dict, command: str) -> bool:
@@ -53,8 +55,8 @@ def install_hooks(migrate_legacy: bool = False) -> None:
     )
     if legacy_present and not migrate_legacy:
         raise RuntimeError(
-            "Encontrada uma configuração legada em ~/.codex/hooks/speak-brief.py. "
-            "Ela foi preservada; execute o instalador com --migrate-legacy somente se esse hook for seu."
+            "Found a legacy configuration at ~/.codex/hooks/speak-brief.py. "
+            "It was preserved; use --migrate-legacy only if that hook belongs to Agent Voice Inbox."
         )
     if migrate_legacy:
         remove_command(hooks, LEGACY_COMMAND)
@@ -76,26 +78,26 @@ def install_hooks(migrate_legacy: bool = False) -> None:
     HOOKS_PATH.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def install_instructions() -> None:
-    start = "<!-- agent-voice-inbox:start -->"
-    end = "<!-- agent-voice-inbox:end -->"
-    brief = (Path(__file__).parent / "AGENTS.md").read_text(encoding="utf-8").strip()
-    section = f"{start}\n{brief}\n{end}\n"
-    existing = INSTRUCTIONS_PATH.read_text(encoding="utf-8") if INSTRUCTIONS_PATH.exists() else ""
-    if start in existing and end in existing:
-        before, remainder = existing.split(start, 1)
-        _, after = remainder.split(end, 1)
-        updated = before.rstrip() + "\n\n" + section + after.lstrip()
+def remove_legacy_global_instructions() -> None:
+    """Migrate old releases that added this project's block to global AGENTS.md."""
+    if not INSTRUCTIONS_PATH.exists():
+        return
+    existing = INSTRUCTIONS_PATH.read_text(encoding="utf-8")
+    if START not in existing or END not in existing:
+        return
+    before, remainder = existing.split(START, 1)
+    _, after = remainder.split(END, 1)
+    updated = before.rstrip() + ("\n\n" if before.rstrip() and after.lstrip() else "") + after.lstrip()
+    backup(INSTRUCTIONS_PATH)
+    if updated.strip():
+        INSTRUCTIONS_PATH.write_text(updated.rstrip() + "\n", encoding="utf-8")
     else:
-        if INSTRUCTIONS_PATH.exists():
-            backup(INSTRUCTIONS_PATH)
-        updated = (existing.rstrip() + "\n\n" if existing.strip() else "") + section
-    INSTRUCTIONS_PATH.write_text(updated, encoding="utf-8")
+        INSTRUCTIONS_PATH.unlink()
+    print("Removed the legacy global Agent Voice Inbox block from AGENTS.md.")
 
 
 if __name__ == "__main__":
     ROOT.mkdir(parents=True, exist_ok=True)
     install_hooks(migrate_legacy="--migrate-legacy" in sys.argv)
-    install_instructions()
-    print("Hooks Stop e PermissionRequest configurados.")
-    print("Instruções de AUDIO_BRIEF adicionadas ao AGENTS.md global.")
+    remove_legacy_global_instructions()
+    print("Configured Stop and PermissionRequest hooks.")

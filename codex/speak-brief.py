@@ -9,7 +9,6 @@ Audio runs in a detached child process, so Codex never waits for speech.
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
 import time
@@ -17,6 +16,16 @@ from hashlib import sha256
 from pathlib import Path
 
 import fcntl
+
+SOURCE_HOME = Path(__file__).resolve().parents[1]
+PACKAGE_HOME = Path(os.environ.get("AGENT_VOICE_INBOX_HOME", Path.home() / ".agent-voice-inbox"))
+if (SOURCE_HOME / "voice_brief").is_dir():
+    sys.path.insert(0, str(SOURCE_HOME))
+elif PACKAGE_HOME.is_dir():
+    sys.path.insert(0, str(PACKAGE_HOME))
+
+from voice_brief.core import clean, extract_audio_brief
+from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
@@ -26,26 +35,12 @@ DELIVERY_LOCK = STATE_DIR / "delivery.lock"
 MAX_CHARS = 1200
 DUPLICATE_WINDOW_SECONDS = 12
 
-BRIEF_RE = re.compile(r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->", re.DOTALL)
-NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
-QUESTION_ROUND_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE)
-
-
-def clean(text: str) -> str:
-    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
-    text = re.sub(r"`[^`]*`", " ", text)
-    text = re.sub(r"https?://\S+", " ", text)
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    text = re.sub(r"[#*_>|-]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()[:MAX_CHARS]
+LOCALE = resolve_locale(os.environ.get("VOICE_BRIEF_LOCALE"), "pt-BR")
 
 
 def extract_brief(message: str) -> str:
-    message = message or ""
-    if NO_AUDIO_RE.search(message) or len(set(QUESTION_ROUND_RE.findall(message))) >= 2:
-        return ""
-    match = BRIEF_RE.search(message)
-    return clean(match.group(1)) if match else ""
+    """Compatibility wrapper for provider tests and callers."""
+    return extract_audio_brief(message)
 
 
 def speak(text: str) -> None:
@@ -109,7 +104,7 @@ def handle_hook() -> None:
     event = payload.get("hook_event_name", "")
     event_key = f"{event}:{payload.get('turn_id', '')}"
     if event == "PermissionRequest":
-        speak_detached("O Codex precisa da sua aprovação.", remember=False, dedupe_key=event_key)
+        speak_detached(message(LOCALE, "permission"), remember=False, dedupe_key=event_key)
         return
     if event != "Stop" or payload.get("stop_hook_active"):
         return
@@ -131,17 +126,15 @@ def main(argv: list[str]) -> int:
         speak(argv[index + 1] if index + 1 < len(argv) else "")
     elif "--mute" in argv:
         MUTED.touch()
-        print("Voz desligada.")
+        print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
         MUTED.unlink(missing_ok=True)
-        print("Voz ligada.")
+        print(message(LOCALE, "voice_on"))
     elif "--status" in argv:
-        state = "desligada" if MUTED.exists() else "ligada"
-        last = "disponível" if LAST_BRIEF.exists() else "nenhum"
-        print(f"Voz {state}. Último brief: {last}.")
+        print(message(LOCALE, "status", state=message(LOCALE, "off" if MUTED.exists() else "on"), last=message(LOCALE, "available" if LAST_BRIEF.exists() else "none")))
     elif "--test" in argv:
         index = argv.index("--test")
-        speak(argv[index + 1] if index + 1 < len(argv) else "Teste de voz funcionando.")
+        speak(argv[index + 1] if index + 1 < len(argv) else message(LOCALE, "test"))
     return 0
 
 

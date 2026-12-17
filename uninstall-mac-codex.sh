@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove somente a integração Agent Voice Inbox do Codex.
+# Remove only the Agent Voice Inbox integration from Codex.
 set -euo pipefail
 
 cd "$(dirname "$0")"

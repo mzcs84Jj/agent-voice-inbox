@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# agent-voice-inbox-managed
 """Speak a short Claude Code audio brief using only local TTS.
 
 Modes:
@@ -22,23 +23,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+SOURCE_HOME = Path(__file__).resolve().parents[1]
+PACKAGE_HOME = Path(os.environ.get("AGENT_VOICE_INBOX_HOME", Path.home() / ".agent-voice-inbox"))
+if (SOURCE_HOME / "voice_brief").is_dir():
+    sys.path.insert(0, str(SOURCE_HOME))
+elif PACKAGE_HOME.is_dir():
+    sys.path.insert(0, str(PACKAGE_HOME))
+
+from voice_brief.core import clean, extract_audio_brief
+from voice_brief.locales import message, resolve_locale
+
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
 MUTED = STATE_DIR / "muted"
 MAX_CHARS = 1200
-LANG = os.environ.get("CLAUDE_VOICE_LANG", "pt").strip().lower()
-EN = LANG.startswith("en")
-
-BRIEF_RE = re.compile(
-    r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->", re.DOTALL
-)
-NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
-# A round of numbered questions (Q1, Q2, Q3 ...), as interview skills
-# like /grill-me produce. Those replies are read, not heard.
-QUESTION_ROUND_RE = re.compile(
-    r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE
-)
-
+LOCALE = resolve_locale(os.environ.get("VOICE_BRIEF_LOCALE") or os.environ.get("CLAUDE_VOICE_LANG"), "pt-BR")
+EN = LOCALE == "en"
 
 def user_name() -> str:
     """First name for the idle nudge, never hardcoded.
@@ -62,33 +62,18 @@ def user_name() -> str:
     return login.split(".")[0].capitalize() if login else ""
 
 
-def clean(text: str) -> str:
-    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)      # code blocks
-    text = re.sub(r"`[^`]*`", " ", text)                          # inline code
-    text = re.sub(r"https?://\S+", " ", text)                     # urls
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)          # md links
-    text = re.sub(r"[#*_>|-]+", " ", text)                        # md symbols
-    text = re.sub(r"\s+", " ", text).strip()
-    return text[:MAX_CHARS]
-
-
 def extract_brief(message: str) -> str:
     """The AUDIO_BRIEF block is the only thing that triggers speech.
 
-    No block, no voice. That is what keeps interview rounds (Q1, Q2, Q3
-    from skills like /grill-me), plain replies under the default style,
-    and anything ending in <!-- NO_AUDIO --> silent. Set
+    No block, no voice. That is what keeps numbered interview rounds, plain
+    replies without the project instruction, and anything ending in
+    <!-- NO_AUDIO --> silent. Set
     CLAUDE_VOICE_FALLBACK=1 to restore the old behaviour of speaking the
     first two sentences when no block is present.
     """
-    message = message or ""
-    if NO_AUDIO_RE.search(message):
-        return ""
-    if len(set(QUESTION_ROUND_RE.findall(message))) >= 2:
-        return ""
-    match = BRIEF_RE.search(message)
-    if match:
-        return clean(match.group(1))
+    brief = extract_audio_brief(message)
+    if brief:
+        return brief
     if os.environ.get("CLAUDE_VOICE_FALLBACK") == "1":
         plain = clean(message)
         sentences = re.split(r"(?<=[.!?])\s+", plain)
@@ -160,7 +145,7 @@ def speak_detached(text: str) -> None:
     if platform.system() != "Windows":
         kwargs["start_new_session"] = True
     subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--repeat"],
+        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, **kwargs,
     )
@@ -184,26 +169,18 @@ def hook() -> int:
         if kind == "idle_prompt" or message == "Claude is waiting for your input":
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
-                if EN:
-                    speak_detached(f"{name + ', ' if name else ''}Claude is waiting for you.")
-                else:
-                    prefix = f"{name}, o" if name else "O"
-                    speak_detached(f"{prefix} Claude está esperando você.")
+                prefix = f"{name}, " if name else ""
+                speak_detached(message(LOCALE, "idle", name=prefix))
             return 0
-        spoken = ({
-            "permission_prompt": "Claude needs your approval.",
-            "elicitation_dialog": "Claude needs your answer.",
-            "elicitation_url_dialog": "Claude needs your answer.",
-            "agent_needs_input": "Claude needs your answer.",
-        } if EN else {
-            "permission_prompt": "O Claude precisa da sua aprovação.",
-            "elicitation_dialog": "O Claude precisa da sua resposta.",
-            "elicitation_url_dialog": "O Claude precisa da sua resposta.",
-            "agent_needs_input": "O Claude precisa da sua resposta.",
-        }).get(kind)
+        spoken = {
+            "permission_prompt": message(LOCALE, "permission"),
+            "elicitation_dialog": message(LOCALE, "answer"),
+            "elicitation_url_dialog": message(LOCALE, "answer"),
+            "agent_needs_input": message(LOCALE, "answer"),
+        }.get(kind)
         if kind == "auth_success":
             return 0
-        speak_detached(spoken or ("Claude needs your attention." if EN else "O Claude precisa da sua atenção."))
+        speak_detached(spoken or message(LOCALE, "attention"))
     else:  # Stop and anything else carrying the final message
         brief = extract_brief(payload.get("last_assistant_message", ""))
         if brief:
@@ -217,16 +194,19 @@ def main(argv) -> int:
         return hook()
     if "--mute" in argv:
         MUTED.touch()
-        print("Voice off." if EN else "Voz desligada.")
+        print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
         MUTED.unlink(missing_ok=True)
-        print("Voice on." if EN else "Voz ligada.")
+        print(message(LOCALE, "voice_on"))
     elif "--repeat" in argv:
         if LAST_BRIEF.exists():
             speak(LAST_BRIEF.read_text(encoding="utf-8"))
+    elif "--speak" in argv:
+        idx = argv.index("--speak")
+        speak(argv[idx + 1] if idx + 1 < len(argv) else "")
     elif "--test" in argv:
         idx = argv.index("--test")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else "Voice test working." if EN else "Teste de voz funcionando.")
+        speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))
     else:
         print(__doc__)
     return 0

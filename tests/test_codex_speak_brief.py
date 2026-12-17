@@ -22,6 +22,13 @@ Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco re
             "Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco relevante.",
         )
 
+    def test_extracts_visible_audio_brief_delimiters(self):
+        message = """Resposta visível.
+[[AUDIO_BRIEF]]
+Resultado: pronto.
+[[/AUDIO_BRIEF]]"""
+        self.assertEqual(voice_brief.extract_brief(message), "Resultado: pronto.")
+
     def test_question_round_is_silent(self):
         message = """**Q1** Primeiro?
 **Q2** Segundo?
@@ -32,6 +39,7 @@ Pergunta.
 
     def test_no_audio_marker_is_silent(self):
         self.assertEqual(voice_brief.extract_brief("Resposta.\n<!-- NO_AUDIO -->"), "")
+        self.assertEqual(voice_brief.extract_brief("Resposta.\n[[NO_AUDIO]]"), "")
 
     def test_automatic_speech_receives_its_own_brief(self):
         original = (

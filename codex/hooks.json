@@ -7,8 +7,7 @@
           {
             "type": "command",
             "command": "python3 ~/.codex/hooks/speak-brief.py --hook",
-            "timeout": 3,
-            "async": true
+            "timeout": 3
           }
         ]
       }
@@ -19,8 +18,7 @@
           {
             "type": "command",
             "command": "python3 ~/.codex/hooks/speak-brief.py --hook",
-            "timeout": 3,
-            "async": true
+            "timeout": 3
           }
         ]
       }

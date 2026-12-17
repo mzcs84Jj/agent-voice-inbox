@@ -25,13 +25,19 @@ def install_hooks() -> None:
     else:
         config = {}
     definitions = {
-        "Stop": {"type": "command", "command": COMMAND, "timeout": 3, "async": True},
-        "PermissionRequest": {"type": "command", "command": COMMAND, "timeout": 3, "async": True},
+        "Stop": {"type": "command", "command": COMMAND, "timeout": 3},
+        "PermissionRequest": {"type": "command", "command": COMMAND, "timeout": 3},
     }
     hooks = config.setdefault("hooks", {})
     for event, definition in definitions.items():
         groups = hooks.setdefault(event, [])
-        exists = any(hook.get("command") == COMMAND for group in groups for hook in group.get("hooks", []))
+        exists = False
+        for group in groups:
+            for hook in group.get("hooks", []):
+                if hook.get("command") == COMMAND:
+                    hook.clear()
+                    hook.update(definition)
+                    exists = True
         if not exists:
             groups.append({"hooks": [definition]})
     HOOKS_PATH.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -16,8 +16,10 @@ python3 "$HOME/.codex/hooks/speak-brief.py" --test "Olá. O resumo falado do Cod
 
 cat <<'EOF'
 
-Pronto. Abra uma nova sessão do Codex e rode /hooks para revisar e confiar nos
-dois hooks locais. Depois, cada resposta substantiva pode gerar um brief falado.
+Pronto. Para confiar os hooks uma única vez, abra o Terminal e rode `codex`.
+No Codex CLI, use `/hooks` para revisar e confiar nos dois hooks locais. Esse
+comando não existe no chat do app/IDE. Depois, abra uma nova sessão no cliente
+que preferir; cada resposta substantiva pode gerar um brief falado.
 
 Controles:
   python3 ~/.codex/hooks/speak-brief.py --mute

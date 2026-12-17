@@ -111,8 +111,10 @@ bash install-mac-codex.sh
 
 O instalador preserva seus hooks e instruções globais existentes em
 `~/.codex/`, criando backup antes de editar. Ele adiciona a instrução de brief
-ao `AGENTS.md` global, portanto vale para sessões novas do Codex. Em uma nova
-sessão, rode `/hooks` e revise/confie nos hooks locais antes de usá-los.
+ao `AGENTS.md` global, portanto vale para sessões novas do Codex. Para confiar
+os hooks, abra o Terminal, rode `codex` e então use `/hooks` no **Codex CLI**.
+Esse comando não existe no chat do app/IDE. Revise e confie nos hooks locais
+uma única vez antes de usá-los nos demais clientes.
 
 O Codex não oferece o mesmo lembrete de inatividade do Claude Code. Os controles
 de voz são os mesmos, agora sob `~/.codex/hooks/speak-brief.py`.

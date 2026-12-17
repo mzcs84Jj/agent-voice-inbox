@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# agent-voice-inbox-managed
 """Speak Codex voice briefs locally on macOS.
 
 This lifecycle hook reads JSON from stdin and always returns JSON on stdout.

@@ -2,14 +2,17 @@
 """Merge Agent Voice Inbox into the user's Codex hooks and instructions."""
 
 import json
+import os
 import shutil
+import sys
 import time
 from pathlib import Path
 
-ROOT = Path.home() / ".codex"
+ROOT = Path(os.environ.get("HOME", str(Path.home()))) / ".codex"
 HOOKS_PATH = ROOT / "hooks.json"
 INSTRUCTIONS_PATH = ROOT / "AGENTS.md"
-COMMAND = "python3 ~/.codex/hooks/speak-brief.py --hook"
+COMMAND = "python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --hook"
+LEGACY_COMMAND = "python3 ~/.codex/hooks/speak-brief.py --hook"
 
 
 def backup(path: Path) -> None:
@@ -18,17 +21,47 @@ def backup(path: Path) -> None:
     print(f"Backup criado: {target}")
 
 
-def install_hooks() -> None:
+def remove_command(hooks: dict, command: str) -> bool:
+    changed = False
+    for event in ("Stop", "PermissionRequest"):
+        groups = hooks.get(event, [])
+        filtered = []
+        for group in groups:
+            kept = [hook for hook in group.get("hooks", []) if hook.get("command") != command]
+            changed = changed or len(kept) != len(group.get("hooks", []))
+            if kept:
+                filtered.append({**group, "hooks": kept})
+        if filtered:
+            hooks[event] = filtered
+        elif event in hooks:
+            hooks.pop(event)
+    return changed
+
+
+def install_hooks(migrate_legacy: bool = False) -> None:
     if HOOKS_PATH.exists():
         backup(HOOKS_PATH)
         config = json.loads(HOOKS_PATH.read_text(encoding="utf-8") or "{}")
     else:
         config = {}
+    hooks = config.setdefault("hooks", {})
+    legacy_present = any(
+        hook.get("command") == LEGACY_COMMAND
+        for groups in hooks.values()
+        for group in groups
+        for hook in group.get("hooks", [])
+    )
+    if legacy_present and not migrate_legacy:
+        raise RuntimeError(
+            "Encontrada uma configuração legada em ~/.codex/hooks/speak-brief.py. "
+            "Ela foi preservada; execute o instalador com --migrate-legacy somente se esse hook for seu."
+        )
+    if migrate_legacy:
+        remove_command(hooks, LEGACY_COMMAND)
     definitions = {
         "Stop": {"type": "command", "command": COMMAND, "timeout": 3},
         "PermissionRequest": {"type": "command", "command": COMMAND, "timeout": 3},
     }
-    hooks = config.setdefault("hooks", {})
     for event, definition in definitions.items():
         groups = hooks.setdefault(event, [])
         exists = False
@@ -62,7 +95,7 @@ def install_instructions() -> None:
 
 if __name__ == "__main__":
     ROOT.mkdir(parents=True, exist_ok=True)
-    install_hooks()
+    install_hooks(migrate_legacy="--migrate-legacy" in sys.argv)
     install_instructions()
     print("Hooks Stop e PermissionRequest configurados.")
     print("Instruções de AUDIO_BRIEF adicionadas ao AGENTS.md global.")

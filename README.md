@@ -142,14 +142,25 @@ terminal, run `codex`, then run `/hooks` in the **Codex CLI**. That command is
 not available in the app/IDE chat. Review and trust the local hooks once before
 using them in other clients.
 
-Codex does not have the same idle reminder available in Claude Code. Voice
-controls are the same, now under `~/.codex/hooks/speak-brief.py`.
+Older releases used the generic path `~/.codex/hooks/speak-brief.py`. To avoid
+overwriting or enabling two hooks, the installer preserves that configuration
+and stops with a message. If you are certain the old hook belongs to this
+integration, migrate it explicitly:
 
 ```bash
-python3 ~/.codex/hooks/speak-brief.py --status  # current state and last brief
-python3 ~/.codex/hooks/speak-brief.py --mute    # mute
-python3 ~/.codex/hooks/speak-brief.py --unmute  # unmute
-python3 ~/.codex/hooks/speak-brief.py --repeat  # replay the last brief
+bash install-mac-codex.sh --migrate-legacy
+```
+
+The legacy script is retained on disk and the configuration is backed up.
+
+Codex does not have the same idle reminder available in Claude Code. Voice
+controls are the same, now under `~/.codex/hooks/agent-voice-inbox-speak-brief.py`.
+
+```bash
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --status  # current state and last brief
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --mute    # mute
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --unmute  # unmute
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --repeat  # replay the last brief
 ```
 
 Use `VOICE_BRIEF_RATE` to set the speaking speed (default: `190`). The spoken

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/.codex/hooks/speak-brief.py --hook",
+            "command": "python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --hook",
             "timeout": 3
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/.codex/hooks/speak-brief.py --hook",
+            "command": "python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --hook",
             "timeout": 3
           }
         ]

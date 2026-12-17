@@ -114,14 +114,25 @@ os hooks, abra o Terminal, rode `codex` e então use `/hooks` no **Codex CLI**.
 Esse comando não existe no chat do app/IDE. Revise e confie nos hooks locais
 uma única vez antes de usá-los nos demais clientes.
 
-O Codex não oferece o mesmo lembrete de inatividade do Claude Code. Os controles
-de voz são os mesmos, agora sob `~/.codex/hooks/speak-brief.py`.
+Versões antigas deste projeto usavam o nome genérico
+`~/.codex/hooks/speak-brief.py`. Para evitar sobrescrever ou ativar dois hooks,
+o instalador preserva essa configuração e para com uma mensagem. Se você tiver
+certeza de que o hook antigo é desta integração, migre explicitamente com:
 
 ```bash
-python3 ~/.codex/hooks/speak-brief.py --status  # estado atual e último brief
-python3 ~/.codex/hooks/speak-brief.py --mute    # silencia
-python3 ~/.codex/hooks/speak-brief.py --unmute  # reativa
-python3 ~/.codex/hooks/speak-brief.py --repeat  # repete o último brief
+bash install-mac-codex.sh --migrate-legacy
+```
+
+O script antigo é mantido em disco e a configuração é salva em backup.
+
+O Codex não oferece o mesmo lembrete de inatividade do Claude Code. Os controles
+de voz são os mesmos, agora sob `~/.codex/hooks/agent-voice-inbox-speak-brief.py`.
+
+```bash
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --status  # estado atual e último brief
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --mute    # silencia
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --unmute  # reativa
+python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --repeat  # repete o último brief
 ```
 
 Use `VOICE_BRIEF_RATE` para ajustar a velocidade (padrão: `190`). O brief

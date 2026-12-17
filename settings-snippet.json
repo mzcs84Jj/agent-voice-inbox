@@ -1,1 +1,1 @@
-{"hooks":{"Notification":[{"hooks":[{"command":"python3 ~/.claude/hooks/speak-brief.py --hook","type":"command"}],"matcher":""}],"Stop":[{"hooks":[{"command":"python3 ~/.claude/hooks/speak-brief.py --hook","type":"command"}],"matcher":""}]}}
+{"hooks":{"Notification":[{"hooks":[{"command":"python3 ~/.claude/hooks/agent-voice-inbox-claude-speak-brief.py --hook","type":"command"}],"matcher":""}],"Stop":[{"hooks":[{"command":"python3 ~/.claude/hooks/agent-voice-inbox-claude-speak-brief.py --hook","type":"command"}],"matcher":""}]}}

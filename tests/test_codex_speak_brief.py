@@ -1,0 +1,118 @@
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+MODULE_PATH = Path(__file__).parents[1] / "codex" / "speak-brief.py"
+SPEC = importlib.util.spec_from_file_location("codex_speak_brief", MODULE_PATH)
+voice_brief = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(voice_brief)
+
+
+class CodexVoiceBriefTests(unittest.TestCase):
+    def test_permission_notification_requires_an_activated_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_not_called()
+
+            Path(directory, "AGENTS.md").write_text(
+                "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
+                encoding="utf-8",
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_called_once_with(
+                voice_brief.message(voice_brief.LOCALE, "permission"),
+                remember=False,
+                dedupe_key="PermissionRequest:",
+            )
+
+    def test_stop_is_silent_after_project_deactivation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "AGENTS.md")
+            target.write_text(
+                "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
+                encoding="utf-8",
+            )
+            payload = json.dumps(
+                {
+                    "hook_event_name": "Stop",
+                    "cwd": directory,
+                    "last_assistant_message": "[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]",
+                }
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_called_once_with("Brief.", dedupe_key="Stop:")
+
+            target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_not_called()
+    def test_extracts_audio_brief(self):
+        message = """Resposta visível.
+<!-- AUDIO_BRIEF -->
+Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco relevante.
+<!-- /AUDIO_BRIEF -->"""
+        self.assertEqual(
+            voice_brief.extract_brief(message),
+            "Resultado: pronto. Mudança principal: nenhuma. Risco ou atenção: sem risco relevante.",
+        )
+
+    def test_extracts_visible_audio_brief_delimiters(self):
+        message = """Resposta visível.
+[[AUDIO_BRIEF]]
+Resultado: pronto.
+[[/AUDIO_BRIEF]]"""
+        self.assertEqual(voice_brief.extract_brief(message), "Resultado: pronto.")
+
+    def test_question_round_is_silent(self):
+        message = """**Q1** Primeiro?
+**Q2** Segundo?
+<!-- AUDIO_BRIEF -->
+Pergunta.
+<!-- /AUDIO_BRIEF -->"""
+        self.assertEqual(voice_brief.extract_brief(message), "")
+
+    def test_no_audio_marker_is_silent(self):
+        self.assertEqual(voice_brief.extract_brief("Resposta.\n<!-- NO_AUDIO -->"), "")
+        self.assertEqual(voice_brief.extract_brief("Resposta.\n[[NO_AUDIO]]"), "")
+
+    def test_automatic_speech_receives_its_own_brief(self):
+        original = (
+            voice_brief.STATE_DIR,
+            voice_brief.LAST_BRIEF,
+            voice_brief.MUTED,
+            voice_brief.RECENT_DELIVERY,
+            voice_brief.DELIVERY_LOCK,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            voice_brief.STATE_DIR = state
+            voice_brief.LAST_BRIEF = state / "last-brief.txt"
+            voice_brief.MUTED = state / "muted"
+            voice_brief.RECENT_DELIVERY = state / "recent-delivery.json"
+            voice_brief.DELIVERY_LOCK = state / "delivery.lock"
+            with patch.object(voice_brief.subprocess, "Popen") as popen:
+                voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
+                command = popen.call_args.args[0]
+                self.assertEqual(command[-2:], ["--speak", "Brief atual."])
+                voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
+                self.assertEqual(popen.call_count, 1)
+        (
+            voice_brief.STATE_DIR,
+            voice_brief.LAST_BRIEF,
+            voice_brief.MUTED,
+            voice_brief.RECENT_DELIVERY,
+            voice_brief.DELIVERY_LOCK,
+        ) = original
+
+
+if __name__ == "__main__":
+    unittest.main()

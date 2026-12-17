@@ -1,0 +1,76 @@
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+MODULE_PATH = Path(__file__).parents[1] / "hooks" / "speak-brief.py"
+SPEC = importlib.util.spec_from_file_location("claude_speak_brief", MODULE_PATH)
+voice_brief = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(voice_brief)
+
+
+class ClaudeVoiceBriefTests(unittest.TestCase):
+    def enabled_project(self, directory: str) -> None:
+        Path(directory, "CLAUDE.md").write_text(
+            "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
+            encoding="utf-8",
+        )
+
+    def test_fallback_preserves_both_explicit_silence_markers(self):
+        with patch.dict(os.environ, {"CLAUDE_VOICE_FALLBACK": "1"}, clear=False):
+            self.assertEqual(voice_brief.extract_brief("Answer.\n<!-- NO_AUDIO -->"), "")
+            self.assertEqual(voice_brief.extract_brief("Answer.\n[[NO_AUDIO]]"), "")
+
+    def test_fallback_preserves_numbered_question_round_silence(self):
+        response = "**Q1** First question?\n**Q2** Second question?"
+        with patch.dict(os.environ, {"CLAUDE_VOICE_FALLBACK": "1"}, clear=False):
+            self.assertEqual(voice_brief.extract_brief(response), "")
+
+    def test_permission_notification_uses_localized_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.enabled_project(directory)
+            payload = '{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"' + directory + '"}'
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_called_once_with(voice_brief.message(voice_brief.LOCALE, "permission"))
+
+    def test_idle_notification_uses_localized_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.enabled_project(directory)
+            payload = '{"hook_event_name":"Notification","notification_type":"idle_prompt","cwd":"' + directory + '"}'
+            with patch.dict(os.environ, {"CLAUDE_VOICE_IDLE": "1"}, clear=False), patch.object(voice_brief, "user_name", return_value="Ana"), patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_called_once_with(voice_brief.message(voice_brief.LOCALE, "idle", name="Ana, "))
+
+    def test_notification_is_silent_outside_an_activated_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = '{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"' + directory + '"}'
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_not_called()
+
+    def test_stop_is_silent_after_project_deactivation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "CLAUDE.md")
+            self.enabled_project(directory)
+            payload = (
+                '{"hook_event_name":"Stop","cwd":"' + directory
+                + '","last_assistant_message":"[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]"}'
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_called_once_with("Brief.")
+
+            target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

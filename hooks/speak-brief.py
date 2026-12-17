@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# agent-voice-inbox-managed
 """Speak a short Claude Code audio brief using only local TTS.
 
 Modes:
@@ -22,36 +23,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+SOURCE_HOME = Path(__file__).resolve().parents[1]
+PACKAGE_HOME = Path(os.environ.get("AGENT_VOICE_INBOX_HOME", Path.home() / ".agent-voice-inbox"))
+if (SOURCE_HOME / "voice_brief").is_dir():
+    sys.path.insert(0, str(SOURCE_HOME))
+elif PACKAGE_HOME.is_dir():
+    sys.path.insert(0, str(PACKAGE_HOME))
+
+from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
+from voice_brief.locales import message, resolve_locale
+
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
 MUTED = STATE_DIR / "muted"
-IDLE_SUPPRESSED = STATE_DIR / "idle-suppressed"
 MAX_CHARS = 1200
-LANG = os.environ.get("CLAUDE_VOICE_LANG", "pt").strip().lower()
-EN = LANG.startswith("en")
-
-BRIEF_RE = re.compile(
-    r"<!--\s*AUDIO_BRIEF\s*-->(.*?)<!--\s*/AUDIO_BRIEF\s*-->", re.DOTALL
-)
-NO_AUDIO_RE = re.compile(r"<!--\s*NO_AUDIO\s*-->")
-# A round of numbered questions (Q1, Q2, Q3 ...), as interview skills
-# like /grill-me produce. Those replies are read, not heard.
-QUESTION_ROUND_RE = re.compile(
-    r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Q(\d+)\b[^\n]*[?:]", re.MULTILINE
-)
-# "Preciso de você: nada por agora" / "I need from you: nothing for now"
-# means the reply needs no one: the brief itself is not spoken and the
-# idle nudge stays silent too. A flagged risk still speaks.
-NOTHING_NEEDED_RE = re.compile(
-    r"(?:preciso de voc[eê]|i need from you)\s*:\s*(?:nada|nothing)\b",
-    re.IGNORECASE,
-)
-RISK_FLAGGED_RE = re.compile(
-    r"(?:risco ou aten[cç][aã]o|risk or attention)\s*:"
-    r"(?!\s*(?:sem risco|no relevant risk|none\b))",
-    re.IGNORECASE,
-)
-
+LOCALE = resolve_locale(os.environ.get("VOICE_BRIEF_LOCALE") or os.environ.get("CLAUDE_VOICE_LANG"), "pt-BR")
+EN = LOCALE == "en"
 
 def user_name() -> str:
     """First name for the idle nudge, never hardcoded.
@@ -75,33 +62,20 @@ def user_name() -> str:
     return login.split(".")[0].capitalize() if login else ""
 
 
-def clean(text: str) -> str:
-    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)      # code blocks
-    text = re.sub(r"`[^`]*`", " ", text)                          # inline code
-    text = re.sub(r"https?://\S+", " ", text)                     # urls
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)          # md links
-    text = re.sub(r"[#*_>|-]+", " ", text)                        # md symbols
-    text = re.sub(r"\s+", " ", text).strip()
-    return text[:MAX_CHARS]
-
-
 def extract_brief(message: str) -> str:
     """The AUDIO_BRIEF block is the only thing that triggers speech.
 
-    No block, no voice. That is what keeps interview rounds (Q1, Q2, Q3
-    from skills like /grill-me), plain replies under the default style,
-    and anything ending in <!-- NO_AUDIO --> silent. Set
+    No block, no voice. That is what keeps numbered interview rounds, plain
+    replies without the project instruction, and anything ending in
+    <!-- NO_AUDIO --> silent. Set
     CLAUDE_VOICE_FALLBACK=1 to restore the old behaviour of speaking the
     first two sentences when no block is present.
     """
-    message = message or ""
-    if NO_AUDIO_RE.search(message):
+    brief = extract_audio_brief(message)
+    if brief:
+        return brief
+    if suppresses_audio(message):
         return ""
-    if len(set(QUESTION_ROUND_RE.findall(message))) >= 2:
-        return ""
-    match = BRIEF_RE.search(message)
-    if match:
-        return clean(match.group(1))
     if os.environ.get("CLAUDE_VOICE_FALLBACK") == "1":
         plain = clean(message)
         sentences = re.split(r"(?<=[.!?])\s+", plain)
@@ -173,7 +147,7 @@ def speak_detached(text: str) -> None:
     if platform.system() != "Windows":
         kwargs["start_new_session"] = True
     subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--repeat"],
+        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, **kwargs,
     )
@@ -188,49 +162,34 @@ def hook() -> int:
         return 0  # avoid loops
     event = payload.get("hook_event_name", "")
     if event == "Notification":
+        if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
+            return 0
         # Never speak Claude Code's raw (English) notification text.
         # The idle reminder fires ~60s after a reply you have not typed
         # after. It is silent by default; set CLAUDE_VOICE_IDLE=1 if you
         # want to be called back by name.
         kind = payload.get("notification_type", "")
-        message = (payload.get("message") or "").strip()
-        if kind == "idle_prompt" or message == "Claude is waiting for your input":
-            if IDLE_SUPPRESSED.exists():
-                # The last brief said "nothing needed from you", so do
-                # not call the user back for a reply that needs no one.
-                IDLE_SUPPRESSED.unlink(missing_ok=True)
-                return 0
+        notification_text = (payload.get("message") or "").strip()
+        if kind == "idle_prompt" or notification_text == "Claude is waiting for your input":
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
-                if EN:
-                    speak_detached(f"{name + ', ' if name else ''}Claude is waiting for you.")
-                else:
-                    prefix = f"{name}, o" if name else "O"
-                    speak_detached(f"{prefix} Claude está esperando você.")
+                prefix = f"{name}, " if name else ""
+                speak_detached(message(LOCALE, "idle", name=prefix))
             return 0
-        spoken = ({
-            "permission_prompt": "Claude needs your approval.",
-            "elicitation_dialog": "Claude needs your answer.",
-            "elicitation_url_dialog": "Claude needs your answer.",
-            "agent_needs_input": "Claude needs your answer.",
-        } if EN else {
-            "permission_prompt": "O Claude precisa da sua aprovação.",
-            "elicitation_dialog": "O Claude precisa da sua resposta.",
-            "elicitation_url_dialog": "O Claude precisa da sua resposta.",
-            "agent_needs_input": "O Claude precisa da sua resposta.",
-        }).get(kind)
+        spoken = {
+            "permission_prompt": message(LOCALE, "permission"),
+            "elicitation_dialog": message(LOCALE, "answer"),
+            "elicitation_url_dialog": message(LOCALE, "answer"),
+            "agent_needs_input": message(LOCALE, "answer"),
+        }.get(kind)
         if kind == "auth_success":
             return 0
-        speak_detached(spoken or ("Claude needs your attention." if EN else "O Claude precisa da sua atenção."))
+        speak_detached(spoken or message(LOCALE, "attention"))
     else:  # Stop and anything else carrying the final message
+        if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
+            return 0
         brief = extract_brief(payload.get("last_assistant_message", ""))
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        nothing_needed = bool(brief and NOTHING_NEEDED_RE.search(brief))
-        if nothing_needed:
-            IDLE_SUPPRESSED.touch()
-        else:
-            IDLE_SUPPRESSED.unlink(missing_ok=True)
-        if brief and not (nothing_needed and not RISK_FLAGGED_RE.search(brief)):
+        if brief:
             speak_detached(brief)
     return 0
 
@@ -241,16 +200,19 @@ def main(argv) -> int:
         return hook()
     if "--mute" in argv:
         MUTED.touch()
-        print("Voice off." if EN else "Voz desligada.")
+        print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
         MUTED.unlink(missing_ok=True)
-        print("Voice on." if EN else "Voz ligada.")
+        print(message(LOCALE, "voice_on"))
     elif "--repeat" in argv:
         if LAST_BRIEF.exists():
             speak(LAST_BRIEF.read_text(encoding="utf-8"))
+    elif "--speak" in argv:
+        idx = argv.index("--speak")
+        speak(argv[idx + 1] if idx + 1 < len(argv) else "")
     elif "--test" in argv:
         idx = argv.index("--test")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else "Voice test working." if EN else "Teste de voz funcionando.")
+        speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))
     else:
         print(__doc__)
     return 0

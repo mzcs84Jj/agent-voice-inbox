@@ -110,6 +110,8 @@ def handle_hook() -> None:
         return
     if event != "Stop" or payload.get("stop_hook_active"):
         return
+    if not project_is_enabled(payload.get("cwd", ""), "AGENTS.md"):
+        return
     brief = extract_brief(payload.get("last_assistant_message", ""))
     if not brief:
         return

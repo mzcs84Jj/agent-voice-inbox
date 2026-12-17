@@ -64,6 +64,15 @@ class ProjectActivationTests(unittest.TestCase):
             project.disable(root, "codex")
             self.assertFalse(project_is_enabled(nested, "AGENTS.md"))
 
+    def test_nested_git_repository_does_not_inherit_outer_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outer = Path(directory)
+            (outer / ".git").mkdir()
+            project.enable(outer, "codex", "pt-BR")
+            inner = outer / "packages" / "nested"
+            (inner / ".git").mkdir(parents=True)
+            self.assertFalse(project_is_enabled(inner, "AGENTS.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

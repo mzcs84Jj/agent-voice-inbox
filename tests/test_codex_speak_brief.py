@@ -32,6 +32,29 @@ class CodexVoiceBriefTests(unittest.TestCase):
                 remember=False,
                 dedupe_key="PermissionRequest:",
             )
+
+    def test_stop_is_silent_after_project_deactivation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "AGENTS.md")
+            target.write_text(
+                "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
+                encoding="utf-8",
+            )
+            payload = json.dumps(
+                {
+                    "hook_event_name": "Stop",
+                    "cwd": directory,
+                    "last_assistant_message": "[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]",
+                }
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_called_once_with("Brief.", dedupe_key="Stop:")
+
+            target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
+            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+                voice_brief.handle_hook()
+            speak.assert_not_called()
     def test_extracts_audio_brief(self):
         message = """Resposta visível.
 <!-- AUDIO_BRIEF -->

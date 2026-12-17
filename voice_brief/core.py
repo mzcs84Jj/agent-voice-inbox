@@ -34,8 +34,8 @@ def project_is_enabled(cwd: str, instruction_file: str) -> bool:
     """Return whether this event belongs to a project with an activation block.
 
     Hooks are global, but activation is intentionally local to a project. Search
-    upward from the hook's working directory through the user's home directory
-    so sessions started in a project subdirectory still find its instruction.
+    upward from the hook's working directory until the nearest Git root, so a
+    nested repository cannot inherit activation from an outer repository.
     """
     if not cwd:
         return False
@@ -46,6 +46,15 @@ def project_is_enabled(cwd: str, instruction_file: str) -> bool:
         return False
     if not current.is_dir():
         return False
+    boundary = None
+    probe = current
+    while True:
+        if (probe / ".git").exists():
+            boundary = probe
+            break
+        if probe == home or probe.parent == probe:
+            break
+        probe = probe.parent
     while True:
         candidate = current / instruction_file
         try:
@@ -54,7 +63,7 @@ def project_is_enabled(cwd: str, instruction_file: str) -> bool:
             contents = ""
         if ACTIVATION_START in contents and ACTIVATION_END in contents:
             return True
-        if current == home or current.parent == current:
+        if current == boundary or current == home or current.parent == current:
             return False
         current = current.parent
 

@@ -186,6 +186,8 @@ def hook() -> int:
             return 0
         speak_detached(spoken or message(LOCALE, "attention"))
     else:  # Stop and anything else carrying the final message
+        if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
+            return 0
         brief = extract_brief(payload.get("last_assistant_message", ""))
         if brief:
             speak_detached(brief)

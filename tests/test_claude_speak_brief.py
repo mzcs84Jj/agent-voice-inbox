@@ -54,6 +54,23 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 voice_brief.hook()
             speak.assert_not_called()
 
+    def test_stop_is_silent_after_project_deactivation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "CLAUDE.md")
+            self.enabled_project(directory)
+            payload = (
+                '{"hook_event_name":"Stop","cwd":"' + directory
+                + '","last_assistant_message":"[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]"}'
+            )
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_called_once_with("Brief.")
+
+            target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
+            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+                voice_brief.hook()
+            speak.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

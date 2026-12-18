@@ -1,13 +1,22 @@
 import io
+import multiprocessing
 import os
 import tempfile
+import threading
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from voice_brief import inbox
+from voice_brief.playback import playback_lock
+
+
+def hold_playback_lock(ready, release):
+    with playback_lock():
+        ready.set()
+        release.wait(5)
 
 
 class InboxTests(unittest.TestCase):
@@ -128,3 +137,42 @@ class InboxTests(unittest.TestCase):
                 self.assertIn("Agent Voice Inbox: local speech failed with exit code 1", output.getvalue())
                 item = next(item for item in inbox.list_briefs() if item.id == brief_id)
                 self.assertIsNone(item.heard_at)
+
+    @unittest.skipIf(os.name == "nt", "fcntl locking is unavailable on Windows")
+    def test_playback_lock_serializes_workers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                context = multiprocessing.get_context("fork")
+                ready = context.Event()
+                release = context.Event()
+                worker = context.Process(target=hold_playback_lock, args=(ready, release))
+                worker.start()
+                self.assertTrue(ready.wait(2))
+
+                acquired = threading.Event()
+
+                def wait_for_lock():
+                    with playback_lock():
+                        acquired.set()
+
+                waiting_worker = threading.Thread(target=wait_for_lock)
+                waiting_worker.start()
+                self.assertFalse(acquired.wait(0.15))
+                release.set()
+                self.assertTrue(acquired.wait(2))
+                waiting_worker.join(2)
+                worker.join(2)
+                self.assertEqual(worker.exitcode, 0)
+
+    def test_manual_playback_uses_the_shared_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
+                with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
+                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                ), patch.object(inbox, "playback_lock", return_value=nullcontext()) as lock:
+                    inbox.play(brief_id)
+                lock.assert_called_once_with()

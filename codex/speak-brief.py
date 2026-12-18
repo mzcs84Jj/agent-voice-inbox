@@ -28,6 +28,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
 from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.playback import playback_lock
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
@@ -53,11 +54,14 @@ def speak(text: str) -> bool:
         print(text, file=sys.stderr)
         return True
     if platform.system() == "Darwin":
-        rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
-        try:
-            return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
-        except OSError:
-            return False
+        with playback_lock():
+            if MUTED.exists():
+                return False
+            rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
+            try:
+                return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+            except OSError:
+                return False
     return False
 
 

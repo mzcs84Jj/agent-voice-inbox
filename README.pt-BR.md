@@ -112,6 +112,11 @@ guarda os últimos 30 dias e até 100 briefs por projeto. O indicador de não
 ouvidos atualiza por uma notificação local do sistema de arquivos; ele não
 consulta o banco em intervalos fixos.
 
+A reprodução é serializada entre Claude, Codex e o Play manual. Se um brief
+chegar enquanto outro áudio estiver falando, o worker local aguarda e só inicia
+depois que o áudio atual terminar. Um brief só vai para o Histórico quando a
+própria reprodução for concluída com sucesso.
+
 ## App de inbox (macOS)
 
 O app roda na barra de menu e é instalado em

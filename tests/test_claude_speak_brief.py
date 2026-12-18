@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +106,16 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
             ) as mark_heard:
                 voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
             mark_heard.assert_called_once_with(17)
+
+    def test_speech_uses_the_shared_playback_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(voice_brief, "MUTED", Path(directory) / "muted"), patch.object(
+                voice_brief.platform, "system", return_value="Darwin"
+            ), patch.object(voice_brief, "playback_lock", return_value=nullcontext()) as lock, patch.object(
+                voice_brief.subprocess, "run", return_value=type("Result", (), {"returncode": 0})()
+            ):
+                self.assertTrue(voice_brief.speak("Brief atual."))
+        lock.assert_called_once_with()
 
 
 if __name__ == "__main__":

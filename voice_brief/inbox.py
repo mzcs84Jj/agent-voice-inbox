@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from voice_brief.core import clean
+from voice_brief.playback import playback_lock
 
 
 DEFAULT_DB_PATH = Path.home() / ".agent-voice-inbox" / "inbox.sqlite3"
@@ -235,15 +236,16 @@ def play(brief_id: int) -> None:
         raise ValueError(f"brief not found: {brief_id}")
     if os.uname().sysname != "Darwin":
         raise RuntimeError("playback is currently available on macOS only")
-    try:
-        result = subprocess.run(
-            ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
-            input=row["body"],
-            text=True,
-            check=False,
-        )
-    except OSError as error:
-        raise RuntimeError(f"could not start local speech: {error}") from error
+    with playback_lock():
+        try:
+            result = subprocess.run(
+                ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
+                input=row["body"],
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            raise RuntimeError(f"could not start local speech: {error}") from error
     if result.returncode != 0:
         raise RuntimeError(f"local speech failed with exit code {result.returncode}")
     mark_heard(brief_id)

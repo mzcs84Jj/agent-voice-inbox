@@ -34,6 +34,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
 from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.playback import playback_lock
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
@@ -93,33 +94,36 @@ def speak(text: str) -> bool:
         print(text)
         return True
 
-    system = platform.system()
-    if system == "Darwin":
-        # Default: the system voice, with no -v. Siri voices (the natural
-        # ones) cannot be selected with -v; they only speak when they are
-        # the system voice in Settings > Accessibility > Spoken Content
-        # and `say` runs without -v. Set CLAUDE_VOICE_NAME=Luciana (or any
-        # non-Siri voice from `say -v '?'`) to force a specific voice.
-        # Rate is words per minute.
-        voice = os.environ.get("CLAUDE_VOICE_NAME", "").strip()
-        cmd = ["say", "-r", os.environ.get("CLAUDE_VOICE_RATE", "190")]
-        if voice and voice.lower() != "system":
-            cmd[1:1] = ["-v", voice]
-        if subprocess.run(cmd, input=text, text=True).returncode != 0:
-            return subprocess.run(["say"], input=text, text=True).returncode == 0
-        return True
-    elif system == "Windows":
-        # Text travels via stdin, never interpolated into the script.
-        script = (
-            "Add-Type -AssemblyName System.Speech; "
-            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            "$s.Rate = 1; $s.Speak([Console]::In.ReadToEnd())"
-        )
-        return subprocess.run(
-            ["powershell", "-NoProfile", "-Command", script],
-            input=text, text=True,
-        ).returncode == 0
-    else:  # Linux: prefer a local neural voice if Piper is set up
+    with playback_lock():
+        if MUTED.exists():
+            return False
+        system = platform.system()
+        if system == "Darwin":
+            # Default: the system voice, with no -v. Siri voices (the natural
+            # ones) cannot be selected with -v; they only speak when they are
+            # the system voice in Settings > Accessibility > Spoken Content
+            # and `say` runs without -v. Set CLAUDE_VOICE_NAME=Luciana (or any
+            # non-Siri voice from `say -v '?'`) to force a specific voice.
+            # Rate is words per minute.
+            voice = os.environ.get("CLAUDE_VOICE_NAME", "").strip()
+            cmd = ["say", "-r", os.environ.get("CLAUDE_VOICE_RATE", "190")]
+            if voice and voice.lower() != "system":
+                cmd[1:1] = ["-v", voice]
+            if subprocess.run(cmd, input=text, text=True).returncode != 0:
+                return subprocess.run(["say"], input=text, text=True).returncode == 0
+            return True
+        if system == "Windows":
+            # Text travels via stdin, never interpolated into the script.
+            script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$s.Rate = 1; $s.Speak([Console]::In.ReadToEnd())"
+            )
+            return subprocess.run(
+                ["powershell", "-NoProfile", "-Command", script],
+                input=text, text=True,
+            ).returncode == 0
+        # Linux: prefer a local neural voice if Piper is set up.
         piper_model = os.environ.get("CLAUDE_VOICE_PIPER_MODEL")
         if piper_model and shutil.which("piper") and shutil.which("aplay"):
             piper = subprocess.Popen(
@@ -132,13 +136,12 @@ def speak(text: str) -> bool:
             )
             piper.communicate(text)
             return result.returncode == 0
-        elif shutil.which("espeak-ng"):
+        if shutil.which("espeak-ng"):
             return subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True).returncode == 0
-        elif shutil.which("spd-say"):
+        if shutil.which("spd-say"):
             return subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text]).returncode == 0
-        else:
-            print("No local TTS found (piper, espeak-ng or spd-say).", file=sys.stderr)
-            return False
+        print("No local TTS found (piper, espeak-ng or spd-say).", file=sys.stderr)
+        return False
 
 
 def speak_detached(text: str, brief_id: Optional[int] = None) -> bool:

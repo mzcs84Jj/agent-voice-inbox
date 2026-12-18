@@ -114,6 +114,35 @@ Pergunta.
             voice_brief.DELIVERY_LOCK,
         ) = original
 
+    def test_delivery_deduplicates_before_recording_an_inbox_item(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=True), patch.object(
+            voice_brief, "record"
+        ) as record, patch.object(voice_brief, "speak_detached") as speak:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        record.assert_not_called()
+        speak.assert_not_called()
+
+    def test_delivery_keeps_item_unheard_when_speech_does_not_start(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=False), patch.object(
+            voice_brief, "record", return_value=(17, "speak", "/project")
+        ), patch.object(voice_brief, "speak_detached", return_value=False) as speak, patch.object(
+            voice_brief, "mark_heard"
+        ) as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        speak.assert_called_once_with(
+            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False
+        )
+        mark_heard.assert_not_called()
+
+    def test_delivery_marks_item_heard_after_speech_starts(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=False), patch.object(
+            voice_brief, "record", return_value=(17, "speak", "/project")
+        ), patch.object(voice_brief, "speak_detached", return_value=True), patch.object(
+            voice_brief, "mark_heard"
+        ) as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        mark_heard.assert_called_once_with(17)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,32 +80,45 @@ def is_recent_delivery(text: str, key: str) -> bool:
     return duplicate
 
 
-def speak_detached(text: str, remember: bool = True, dedupe_key: str = "") -> None:
+def speak_detached(
+    text: str,
+    remember: bool = True,
+    dedupe_key: str = "",
+    deduplicate: bool = True,
+) -> bool:
+    """Start local speech and report whether playback was actually started."""
     if not text or MUTED.exists():
-        return
+        return False
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    if is_recent_delivery(text, dedupe_key):
-        return
+    if deduplicate and is_recent_delivery(text, dedupe_key):
+        return False
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--speak", text],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
     if remember:
         LAST_BRIEF.write_text(text, encoding="utf-8")
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    return True
 
 
 def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
-    """Store every event locally, then speak only for projects set to speak."""
+    """Deduplicate an event, store it, then speak it when the project allows it."""
+    if is_recent_delivery(text, dedupe_key):
+        return
     try:
         brief_id, mode, _ = record("codex", cwd, text, kind)
     except (OSError, ValueError):
-        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key)
+        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False)
         return
-    if mode == "speak":
-        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key)
+    if mode == "speak" and speak_detached(
+        text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False
+    ):
         mark_heard(brief_id)
 
 

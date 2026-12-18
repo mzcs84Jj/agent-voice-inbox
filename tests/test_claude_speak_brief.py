@@ -71,6 +71,21 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 voice_brief.hook()
             deliver.assert_not_called()
 
+    def test_delivery_keeps_item_unheard_when_speech_does_not_start(self):
+        with patch.object(voice_brief, "record", return_value=(17, "speak", "/project")), patch.object(
+            voice_brief, "speak_detached", return_value=False
+        ) as speak, patch.object(voice_brief, "mark_heard") as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.")
+        speak.assert_called_once_with("Brief atual.")
+        mark_heard.assert_not_called()
+
+    def test_delivery_marks_item_heard_after_speech_starts(self):
+        with patch.object(voice_brief, "record", return_value=(17, "speak", "/project")), patch.object(
+            voice_brief, "speak_detached", return_value=True
+        ), patch.object(voice_brief, "mark_heard") as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.")
+        mark_heard.assert_called_once_with(17)
+
 
 if __name__ == "__main__":
     unittest.main()

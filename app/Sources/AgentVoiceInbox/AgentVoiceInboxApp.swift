@@ -161,16 +161,54 @@ final class InboxStore: ObservableObject {
     nonisolated private static func run(_ script: String, _ arguments: [String]) throws -> Data {
         let process = Process()
         let output = Pipe()
+        let standardError = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", script] + arguments
         process.standardOutput = output
-        process.standardError = Pipe()
+        process.standardError = standardError
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw NSError(domain: "AgentVoiceInbox", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "The local inbox command failed."])
+
+        let group = DispatchGroup()
+        let stdout = ProcessOutput()
+        let stderr = ProcessOutput()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdout.set(output.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
         }
-        return output.fileHandleForReading.readDataToEndOfFile()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderr.set(standardError.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+        process.waitUntilExit()
+        group.wait()
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: stderr.value, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw NSError(
+                domain: "AgentVoiceInbox",
+                code: Int(process.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: detail?.isEmpty == false ? detail! : "The local inbox command failed."]
+            )
+        }
+        return stdout.value
+    }
+}
+
+private final class ProcessOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func set(_ data: Data) {
+        lock.lock()
+        self.data = data
+        lock.unlock()
+    }
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
     }
 }
 

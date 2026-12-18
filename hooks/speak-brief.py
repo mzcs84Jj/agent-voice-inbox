@@ -84,13 +84,13 @@ def extract_brief(message: str) -> str:
     return ""
 
 
-def speak(text: str) -> None:
+def speak(text: str) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
-        return
+        return False
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1":
         print(text)
-        return
+        return True
 
     system = platform.system()
     if system == "Darwin":
@@ -105,7 +105,8 @@ def speak(text: str) -> None:
         if voice and voice.lower() != "system":
             cmd[1:1] = ["-v", voice]
         if subprocess.run(cmd, input=text, text=True).returncode != 0:
-            subprocess.run(["say"], input=text, text=True)
+            return subprocess.run(["say"], input=text, text=True).returncode == 0
+        return True
     elif system == "Windows":
         # Text travels via stdin, never interpolated into the script.
         script = (
@@ -113,10 +114,10 @@ def speak(text: str) -> None:
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
             "$s.Rate = 1; $s.Speak([Console]::In.ReadToEnd())"
         )
-        subprocess.run(
+        return subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
             input=text, text=True,
-        )
+        ).returncode == 0
     else:  # Linux: prefer a local neural voice if Piper is set up
         piper_model = os.environ.get("CLAUDE_VOICE_PIPER_MODEL")
         if piper_model and shutil.which("piper") and shutil.which("aplay"):
@@ -124,34 +125,39 @@ def speak(text: str) -> None:
                 ["piper", "--model", piper_model, "--output-raw"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
-            subprocess.run(
+            result = subprocess.run(
                 ["aplay", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
                 stdin=piper.stdout,
             )
             piper.communicate(text)
+            return result.returncode == 0
         elif shutil.which("espeak-ng"):
-            subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True)
+            return subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True).returncode == 0
         elif shutil.which("spd-say"):
-            subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text])
+            return subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text]).returncode == 0
         else:
             print("No local TTS found (piper, espeak-ng or spd-say).", file=sys.stderr)
+            return False
 
 
-def speak_detached(text: str) -> None:
-    """Return immediately so the hook never blocks Claude Code."""
+def speak_detached(text: str) -> bool:
+    """Start speech without blocking and report whether it was started."""
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1" or MUTED.exists():
-        speak(text)
-        return
+        return speak(text)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    LAST_BRIEF.write_text(text, encoding="utf-8")
     kwargs = {}
     if platform.system() != "Windows":
         kwargs["start_new_session"] = True
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, **kwargs,
-    )
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--speak", text],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, **kwargs,
+        )
+    except OSError:
+        return False
+    LAST_BRIEF.write_text(text, encoding="utf-8")
+    return True
 
 
 def deliver(cwd: str, text: str, kind: str = "brief") -> None:
@@ -161,8 +167,7 @@ def deliver(cwd: str, text: str, kind: str = "brief") -> None:
     except (OSError, ValueError):
         speak_detached(text)
         return
-    if mode == "speak":
-        speak_detached(text)
+    if mode == "speak" and speak_detached(text):
         mark_heard(brief_id)
 
 

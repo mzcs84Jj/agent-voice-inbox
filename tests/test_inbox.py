@@ -1,6 +1,8 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -109,5 +111,20 @@ class InboxTests(unittest.TestCase):
                 ):
                     with self.assertRaisesRegex(RuntimeError, "exit code 1"):
                         inbox.play(brief_id)
+                item = next(item for item in inbox.list_briefs() if item.id == brief_id)
+                self.assertIsNone(item.heard_at)
+
+    def test_play_command_reports_a_clear_error_when_manual_playback_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
+                output = io.StringIO()
+                with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
+                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=1)
+                ), redirect_stderr(output):
+                    self.assertEqual(inbox.command(["play", "--id", str(brief_id)]), 1)
+                self.assertIn("Agent Voice Inbox: local speech failed with exit code 1", output.getvalue())
                 item = next(item for item in inbox.list_briefs() if item.id == brief_id)
                 self.assertIsNone(item.heard_at)

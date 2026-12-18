@@ -32,7 +32,7 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
-from voice_brief.inbox import mark_heard, record
+from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
 from voice_brief.playback import playback_lock
 
@@ -86,7 +86,7 @@ def extract_brief(message: str) -> str:
     return ""
 
 
-def speak(text: str) -> bool:
+def speak(text: str, brief_id: Optional[int] = None) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
         return False
@@ -96,6 +96,8 @@ def speak(text: str) -> bool:
 
     with playback_lock():
         if MUTED.exists():
+            return False
+        if brief_id is not None and pending_brief_body(brief_id) is None:
             return False
         system = platform.system()
         if system == "Darwin":
@@ -244,9 +246,9 @@ def main(argv) -> int:
     elif "--speak" in argv:
         idx = argv.index("--speak")
         text = argv[idx + 1] if idx + 1 < len(argv) else ""
-        if speak(text):
+        brief_id = optional_brief_id(argv)
+        if speak(text, brief_id=brief_id):
             LAST_BRIEF.write_text(text, encoding="utf-8")
-            brief_id = optional_brief_id(argv)
             if brief_id is not None:
                 mark_heard(brief_id)
     elif "--test" in argv:

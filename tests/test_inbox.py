@@ -176,3 +176,44 @@ class InboxTests(unittest.TestCase):
                 ), patch.object(inbox, "playback_lock", return_value=nullcontext()) as lock:
                     inbox.play(brief_id)
                 lock.assert_called_once_with()
+
+    @unittest.skipIf(os.name == "nt", "fcntl locking is unavailable on Windows")
+    def test_discarded_brief_is_not_spoken_after_waiting_for_the_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
+                context = multiprocessing.get_context("fork")
+                ready = context.Event()
+                release = context.Event()
+                lock_holder = context.Process(target=hold_playback_lock, args=(ready, release))
+                lock_holder.start()
+                self.assertTrue(ready.wait(2))
+
+                errors = []
+                started = threading.Event()
+
+                def queued_play():
+                    started.set()
+                    try:
+                        inbox.play(brief_id)
+                    except ValueError as error:
+                        errors.append(str(error))
+
+                with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
+                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                ) as say:
+                    waiting_play = threading.Thread(target=queued_play)
+                    waiting_play.start()
+                    self.assertTrue(started.wait(1))
+                    inbox.discard(brief_id)
+                    release.set()
+                    waiting_play.join(2)
+
+                lock_holder.join(2)
+                self.assertEqual(lock_holder.exitcode, 0)
+                self.assertFalse(waiting_play.is_alive())
+                self.assertEqual(len(errors), 1)
+                self.assertIn("no longer available", errors[0])
+                say.assert_not_called()

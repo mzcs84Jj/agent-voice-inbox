@@ -117,6 +117,18 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 self.assertTrue(voice_brief.speak("Brief atual."))
         lock.assert_called_once_with()
 
+    def test_speech_skips_a_brief_discarded_while_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"CLAUDE_VOICE_DRY_RUN": "0"}, clear=False), patch.object(
+                voice_brief, "MUTED", Path(directory) / "muted"
+            ), patch.object(voice_brief.platform, "system", return_value="Darwin"), patch.object(
+                voice_brief, "playback_lock", return_value=nullcontext()
+            ), patch.object(voice_brief, "pending_brief_body", return_value=None), patch.object(
+                voice_brief.subprocess, "run"
+            ) as say:
+                self.assertFalse(voice_brief.speak("Brief atual.", brief_id=17))
+        say.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

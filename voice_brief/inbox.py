@@ -229,18 +229,27 @@ def discard(brief_id: int) -> None:
     notify_change()
 
 
-def play(brief_id: int) -> None:
+def pending_brief_body(brief_id: int) -> Optional[str]:
+    """Return a brief only while it can still be played exactly once."""
     with connect() as connection:
-        row = connection.execute("SELECT body FROM briefs WHERE id = ? AND discarded_at IS NULL", (brief_id,)).fetchone()
-    if not row:
-        raise ValueError(f"brief not found: {brief_id}")
+        row = connection.execute(
+            "SELECT body FROM briefs WHERE id = ? AND discarded_at IS NULL AND heard_at IS NULL",
+            (brief_id,),
+        ).fetchone()
+    return row["body"] if row else None
+
+
+def play(brief_id: int) -> None:
     if os.uname().sysname != "Darwin":
         raise RuntimeError("playback is currently available on macOS only")
     with playback_lock():
+        body = pending_brief_body(brief_id)
+        if not body:
+            raise ValueError(f"brief is no longer available for playback: {brief_id}")
         try:
             result = subprocess.run(
                 ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
-                input=row["body"],
+                input=body,
                 text=True,
                 check=False,
             )

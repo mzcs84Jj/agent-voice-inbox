@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 SOURCE_HOME = Path(__file__).resolve().parents[1]
 PACKAGE_HOME = Path(os.environ.get("AGENT_VOICE_INBOX_HOME", Path.home() / ".agent-voice-inbox"))
@@ -140,23 +141,25 @@ def speak(text: str) -> bool:
             return False
 
 
-def speak_detached(text: str) -> bool:
-    """Start speech without blocking and report whether it was started."""
+def speak_detached(text: str, brief_id: Optional[int] = None) -> bool:
+    """Start a worker; the worker marks a brief heard after successful speech."""
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1" or MUTED.exists():
         return speak(text)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     kwargs = {}
     if platform.system() != "Windows":
         kwargs["start_new_session"] = True
+    command = [sys.executable, str(Path(__file__).resolve()), "--speak", text]
+    if brief_id is not None:
+        command.extend(["--brief-id", str(brief_id)])
     try:
         subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "--speak", text],
+            command,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, **kwargs,
         )
     except OSError:
         return False
-    LAST_BRIEF.write_text(text, encoding="utf-8")
     return True
 
 
@@ -167,8 +170,8 @@ def deliver(cwd: str, text: str, kind: str = "brief") -> None:
     except (OSError, ValueError):
         speak_detached(text)
         return
-    if mode == "speak" and speak_detached(text):
-        mark_heard(brief_id)
+    if mode == "speak":
+        speak_detached(text, brief_id=brief_id)
 
 
 def hook() -> int:
@@ -212,6 +215,16 @@ def hook() -> int:
     return 0
 
 
+def optional_brief_id(argv) -> Optional[int]:
+    if "--brief-id" not in argv:
+        return None
+    index = argv.index("--brief-id") + 1
+    try:
+        return int(argv[index])
+    except (IndexError, ValueError):
+        return None
+
+
 def main(argv) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if "--hook" in argv:
@@ -227,7 +240,12 @@ def main(argv) -> int:
             speak(LAST_BRIEF.read_text(encoding="utf-8"))
     elif "--speak" in argv:
         idx = argv.index("--speak")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else "")
+        text = argv[idx + 1] if idx + 1 < len(argv) else ""
+        if speak(text):
+            LAST_BRIEF.write_text(text, encoding="utf-8")
+            brief_id = optional_brief_id(argv)
+            if brief_id is not None:
+                mark_heard(brief_id)
     elif "--test" in argv:
         idx = argv.index("--test")
         speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))

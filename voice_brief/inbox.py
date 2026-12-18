@@ -234,7 +234,17 @@ def play(brief_id: int) -> None:
         raise ValueError(f"brief not found: {brief_id}")
     if os.uname().sysname != "Darwin":
         raise RuntimeError("playback is currently available on macOS only")
-    subprocess.run(["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")], input=row["body"], text=True, check=False)
+    try:
+        result = subprocess.run(
+            ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
+            input=row["body"],
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise RuntimeError(f"could not start local speech: {error}") from error
+    if result.returncode != 0:
+        raise RuntimeError(f"local speech failed with exit code {result.returncode}")
     mark_heard(brief_id)
 
 
@@ -277,7 +287,11 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
     elif args.action == "set-all-mode":
         set_all_delivery_modes(args.mode)
     elif args.action == "play":
-        play(args.id)
+        try:
+            play(args.id)
+        except (RuntimeError, ValueError) as error:
+            print(f"Agent Voice Inbox: {error}", file=sys.stderr)
+            return 1
     elif args.action == "discard":
         discard(args.id)
     return 0

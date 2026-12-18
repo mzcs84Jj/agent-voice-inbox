@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from voice_brief import inbox
@@ -96,3 +97,17 @@ class InboxTests(unittest.TestCase):
                 before = token.stat().st_mtime_ns
                 inbox.list_briefs()
                 self.assertEqual(token.stat().st_mtime_ns, before)
+
+    def test_failed_manual_playback_keeps_the_brief_unheard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
+                with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
+                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=1)
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "exit code 1"):
+                        inbox.play(brief_id)
+                item = next(item for item in inbox.list_briefs() if item.id == brief_id)
+                self.assertIsNone(item.heard_at)

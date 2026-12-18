@@ -14,6 +14,7 @@ import sys
 import time
 from hashlib import sha256
 from pathlib import Path
+from typing import Optional
 
 import fcntl
 
@@ -44,16 +45,20 @@ def extract_brief(message: str) -> str:
     return extract_audio_brief(message)
 
 
-def speak(text: str) -> None:
+def speak(text: str) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
-        return
+        return False
     if os.environ.get("VOICE_BRIEF_DRY_RUN") == "1":
         print(text, file=sys.stderr)
-        return
+        return True
     if platform.system() == "Darwin":
         rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
-        subprocess.run(["say", "-r", rate], input=text, text=True)
+        try:
+            return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+        except OSError:
+            return False
+    return False
 
 
 def is_recent_delivery(text: str, key: str) -> bool:
@@ -85,16 +90,22 @@ def speak_detached(
     remember: bool = True,
     dedupe_key: str = "",
     deduplicate: bool = True,
+    brief_id: Optional[int] = None,
 ) -> bool:
-    """Start local speech and report whether playback was actually started."""
+    """Start a worker; the worker marks a brief heard after successful speech."""
     if not text or MUTED.exists():
         return False
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if deduplicate and is_recent_delivery(text, dedupe_key):
         return False
+    command = [sys.executable, str(Path(__file__).resolve()), "--speak", text]
+    if remember:
+        command.append("--remember")
+    if brief_id is not None:
+        command.extend(["--brief-id", str(brief_id)])
     try:
         subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "--speak", text],
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -102,8 +113,6 @@ def speak_detached(
         )
     except OSError:
         return False
-    if remember:
-        LAST_BRIEF.write_text(text, encoding="utf-8")
     return True
 
 
@@ -116,10 +125,14 @@ def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
     except (OSError, ValueError):
         speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False)
         return
-    if mode == "speak" and speak_detached(
-        text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False
-    ):
-        mark_heard(brief_id)
+    if mode == "speak":
+        speak_detached(
+            text,
+            remember=kind == "brief",
+            dedupe_key=dedupe_key,
+            deduplicate=False,
+            brief_id=brief_id,
+        )
 
 
 def handle_hook() -> None:
@@ -144,6 +157,16 @@ def handle_hook() -> None:
     deliver(payload.get("cwd", ""), brief, "brief", event_key)
 
 
+def optional_brief_id(argv: list[str]) -> Optional[int]:
+    if "--brief-id" not in argv:
+        return None
+    index = argv.index("--brief-id") + 1
+    try:
+        return int(argv[index])
+    except (IndexError, ValueError):
+        return None
+
+
 def main(argv: list[str]) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if "--hook" in argv:
@@ -153,7 +176,13 @@ def main(argv: list[str]) -> int:
         speak(LAST_BRIEF.read_text(encoding="utf-8"))
     elif "--speak" in argv:
         index = argv.index("--speak")
-        speak(argv[index + 1] if index + 1 < len(argv) else "")
+        text = argv[index + 1] if index + 1 < len(argv) else ""
+        if speak(text):
+            if "--remember" in argv:
+                LAST_BRIEF.write_text(text, encoding="utf-8")
+            brief_id = optional_brief_id(argv)
+            if brief_id is not None:
+                mark_heard(brief_id)
     elif "--mute" in argv:
         MUTED.touch()
         print(message(LOCALE, "voice_off"))

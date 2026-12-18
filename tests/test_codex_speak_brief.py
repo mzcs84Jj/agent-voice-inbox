@@ -103,7 +103,9 @@ Pergunta.
             with patch.object(voice_brief.subprocess, "Popen") as popen:
                 voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
                 command = popen.call_args.args[0]
-                self.assertEqual(command[-2:], ["--speak", "Brief atual."])
+                self.assertIn("--speak", command)
+                self.assertEqual(command[command.index("--speak") + 1], "Brief atual.")
+                self.assertIn("--remember", command)
                 voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
                 self.assertEqual(popen.call_count, 1)
         (
@@ -130,18 +132,44 @@ Pergunta.
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
         speak.assert_called_once_with(
-            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False
+            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False, brief_id=17
         )
         mark_heard.assert_not_called()
 
-    def test_delivery_marks_item_heard_after_speech_starts(self):
+    def test_delivery_leaves_heard_state_to_the_playback_worker(self):
         with patch.object(voice_brief, "is_recent_delivery", return_value=False), patch.object(
             voice_brief, "record", return_value=(17, "speak", "/project")
-        ), patch.object(voice_brief, "speak_detached", return_value=True), patch.object(
+        ), patch.object(voice_brief, "speak_detached") as speak, patch.object(
             voice_brief, "mark_heard"
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
-        mark_heard.assert_called_once_with(17)
+        speak.assert_called_once_with(
+            "Brief atual.",
+            remember=True,
+            dedupe_key="Stop:turn-1",
+            deduplicate=False,
+            brief_id=17,
+        )
+        mark_heard.assert_not_called()
+
+    def test_playback_worker_marks_heard_only_after_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
+                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
+            ), patch.object(voice_brief, "speak", return_value=False), patch.object(
+                voice_brief, "mark_heard"
+            ) as mark_heard:
+                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
+            mark_heard.assert_not_called()
+
+            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
+                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
+            ), patch.object(voice_brief, "speak", return_value=True), patch.object(
+                voice_brief, "mark_heard"
+            ) as mark_heard:
+                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
+            mark_heard.assert_called_once_with(17)
 
 
 if __name__ == "__main__":

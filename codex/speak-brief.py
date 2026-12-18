@@ -25,6 +25,7 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
+from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
@@ -96,6 +97,18 @@ def speak_detached(text: str, remember: bool = True, dedupe_key: str = "") -> No
     )
 
 
+def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
+    """Store every event locally, then speak only for projects set to speak."""
+    try:
+        brief_id, mode, _ = record("codex", cwd, text, kind)
+    except (OSError, ValueError):
+        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key)
+        return
+    if mode == "speak":
+        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key)
+        mark_heard(brief_id)
+
+
 def handle_hook() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -106,7 +119,7 @@ def handle_hook() -> None:
     if event == "PermissionRequest":
         if not project_is_enabled(payload.get("cwd", ""), "AGENTS.md"):
             return
-        speak_detached(message(LOCALE, "permission"), remember=False, dedupe_key=event_key)
+        deliver(payload.get("cwd", ""), message(LOCALE, "permission"), "notification", event_key)
         return
     if event != "Stop" or payload.get("stop_hook_active"):
         return
@@ -115,7 +128,7 @@ def handle_hook() -> None:
     brief = extract_brief(payload.get("last_assistant_message", ""))
     if not brief:
         return
-    speak_detached(brief, dedupe_key=event_key)
+    deliver(payload.get("cwd", ""), brief, "brief", event_key)
 
 
 def main(argv: list[str]) -> int:

@@ -108,10 +108,12 @@ To remove voice briefs from a project:
 
   python3 ~/.agent-voice-inbox/agent-voice-inbox.py disable --agent claude
 
-Useful controls:
-  python3 ~/.claude/hooks/agent-voice-inbox-claude-speak-brief.py --repeat
-  python3 ~/.claude/hooks/agent-voice-inbox-claude-speak-brief.py --mute
-  python3 ~/.claude/hooks/agent-voice-inbox-claude-speak-brief.py --unmute
+Install the local inbox app with:
+
+  bash install-mac-app.sh
+
+Use the app to choose Inbox or Speak for each project, replay briefs, and
+manage recent history.
 
 The system voice is used by default. For a natural Siri voice, select one in
 System Settings -> Accessibility -> Spoken Content -> System Voice. Siri voices

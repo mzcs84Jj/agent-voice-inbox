@@ -49,8 +49,10 @@ To remove voice briefs from a project:
 
   python3 ~/.agent-voice-inbox/agent-voice-inbox.py disable --agent codex
 
-Controls:
-  python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --mute
-  python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --unmute
-  python3 ~/.codex/hooks/agent-voice-inbox-speak-brief.py --repeat
+Install the local inbox app with:
+
+  bash install-mac-app.sh
+
+Use the app to choose Inbox or Speak for each project, replay briefs, and
+manage recent history.
 EOF

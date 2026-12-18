@@ -1,7 +1,9 @@
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from voice_brief.core import project_is_enabled
 
@@ -13,6 +15,19 @@ SPEC.loader.exec_module(project)
 
 
 class ProjectActivationTests(unittest.TestCase):
+    def setUp(self):
+        self.inbox_directory = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(
+            os.environ,
+            {"AGENT_VOICE_INBOX_DB": str(Path(self.inbox_directory.name) / "inbox.sqlite3")},
+            clear=False,
+        )
+        self.environment.start()
+
+    def tearDown(self):
+        self.environment.stop()
+        self.inbox_directory.cleanup()
+
     def test_enable_preserves_existing_claude_instructions_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -25,8 +40,16 @@ class ProjectActivationTests(unittest.TestCase):
             content = target.read_text(encoding="utf-8")
             self.assertIn("Keep tests fast.", content)
             self.assertEqual(content.count(project.START), 1)
-            self.assertIn("Always end every final response with exactly one brief in English", content)
-            self.assertIn("Result: ... Main change:", content)
+            self.assertIn("natural spoken summary\nin English", content)
+            self.assertIn("The endpoint allows registration", content)
+
+    def test_enable_registers_project_for_inbox_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project.enable(root, "claude", "pt-BR")
+            from voice_brief.inbox import list_projects
+
+            self.assertEqual(list_projects()[0].path, str(root))
 
     def test_disable_removes_only_managed_codex_block(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -40,11 +63,12 @@ class ProjectActivationTests(unittest.TestCase):
             self.assertEqual(content, "Existing instruction.\n")
             self.assertNotIn(project.START, content)
 
-    def test_portuguese_template_uses_portuguese_example_labels(self):
+    def test_portuguese_template_uses_a_natural_portuguese_example(self):
         content = project.section("claude", "pt-BR")
-        self.assertIn("Resultado: ... Mudança principal:", content)
+        self.assertIn("O endpoint permite o cadastro", content)
         self.assertIn("Portuguese (Brazil)", content)
         self.assertIn("[[AUDIO_BRIEF]]", content)
+        self.assertIn("no labels, headings, or fixed sections", content)
 
     def test_disable_removes_file_created_only_for_the_managed_block(self):
         with tempfile.TemporaryDirectory() as directory:

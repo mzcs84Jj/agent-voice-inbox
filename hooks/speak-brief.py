@@ -31,6 +31,7 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
+from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -153,6 +154,18 @@ def speak_detached(text: str) -> None:
     )
 
 
+def deliver(cwd: str, text: str, kind: str = "brief") -> None:
+    """Store every event locally, then speak only for projects set to speak."""
+    try:
+        brief_id, mode, _ = record("claude", cwd, text, kind)
+    except (OSError, ValueError):
+        speak_detached(text)
+        return
+    if mode == "speak":
+        speak_detached(text)
+        mark_heard(brief_id)
+
+
 def hook() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -174,7 +187,7 @@ def hook() -> int:
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
                 prefix = f"{name}, " if name else ""
-                speak_detached(message(LOCALE, "idle", name=prefix))
+                deliver(payload.get("cwd", ""), message(LOCALE, "idle", name=prefix), "notification")
             return 0
         spoken = {
             "permission_prompt": message(LOCALE, "permission"),
@@ -184,13 +197,13 @@ def hook() -> int:
         }.get(kind)
         if kind == "auth_success":
             return 0
-        speak_detached(spoken or message(LOCALE, "attention"))
+        deliver(payload.get("cwd", ""), spoken or message(LOCALE, "attention"), "notification")
     else:  # Stop and anything else carrying the final message
         if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
             return 0
         brief = extract_brief(payload.get("last_assistant_message", ""))
         if brief:
-            speak_detached(brief)
+            deliver(payload.get("cwd", ""), brief)
     return 0
 
 

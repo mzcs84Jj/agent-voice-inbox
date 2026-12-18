@@ -1,0 +1,98 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from voice_brief import inbox
+
+
+class InboxTests(unittest.TestCase):
+    def test_records_history_and_respects_project_delivery_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                brief_id, mode, project = inbox.record("codex", str(root), "First brief.")
+                self.assertEqual(mode, "inbox")
+                self.assertEqual(project, str(root.resolve()))
+                inbox.set_delivery_mode(project, "speak")
+                second_id, mode, _ = inbox.record("claude", str(root), "Second brief.")
+                self.assertEqual(mode, "speak")
+                items = inbox.list_briefs()
+                self.assertEqual([item.id for item in items], [second_id, brief_id])
+                inbox.discard(second_id)
+                self.assertEqual([item.id for item in inbox.list_briefs()], [brief_id])
+
+    def test_pruning_keeps_recent_items_and_limits_each_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                old_id, _, _ = inbox.record("codex", str(root), "Old brief.")
+                with inbox.connect() as connection:
+                    connection.execute(
+                        "UPDATE briefs SET created_at = ? WHERE id = ?",
+                        (0, old_id),
+                    )
+                self.assertEqual(inbox.list_briefs(), [])
+
+                for number in range(inbox.MAX_BRIEFS_PER_PROJECT + 1):
+                    inbox.record("codex", str(root), f"Brief {number}.")
+                items = inbox.list_briefs()
+                self.assertEqual(len(items), inbox.MAX_BRIEFS_PER_PROJECT)
+                self.assertNotIn("Brief 0.", [item.body for item in items])
+
+    def test_enabled_project_is_listed_before_its_first_brief(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                inbox.ensure_project(str(root))
+                self.assertEqual(inbox.list_projects(), [inbox.Project(path=str(root), delivery_mode="inbox")])
+                inbox.set_delivery_mode(str(root), "speak")
+                self.assertEqual(inbox.list_projects(), [inbox.Project(path=str(root), delivery_mode="speak")])
+
+    def test_add_project_command_registers_a_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                self.assertEqual(inbox.command(["add-project", "--project", str(root)]), 0)
+                self.assertEqual(inbox.list_projects()[0].path, str(root.resolve()))
+
+    def test_set_all_delivery_modes_updates_every_configured_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            first = root / "first"
+            second = root / "second"
+            first.mkdir()
+            second.mkdir()
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                inbox.ensure_project(str(first))
+                inbox.ensure_project(str(second))
+                inbox.set_all_delivery_modes("inbox")
+                self.assertEqual({project.delivery_mode for project in inbox.list_projects()}, {"inbox"})
+
+    def test_mutations_update_the_local_change_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                inbox.ensure_project(str(root))
+                token = inbox.change_token_path()
+                before = token.stat().st_mtime_ns
+                inbox.set_delivery_mode(str(root), "speak")
+                self.assertGreaterEqual(token.stat().st_mtime_ns, before)
+
+    def test_reading_does_not_update_the_local_change_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                inbox.ensure_project(str(root))
+                token = inbox.change_token_path()
+                before = token.stat().st_mtime_ns
+                inbox.list_briefs()
+                self.assertEqual(token.stat().st_mtime_ns, before)

@@ -35,24 +35,24 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.enabled_project(directory)
             payload = '{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"' + directory + '"}'
-            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch.object(sys, "stdin", io.StringIO(payload)):
                 voice_brief.hook()
-            speak.assert_called_once_with(voice_brief.message(voice_brief.LOCALE, "permission"))
+            deliver.assert_called_once_with(directory, voice_brief.message(voice_brief.LOCALE, "permission"), "notification")
 
     def test_idle_notification_uses_localized_message(self):
         with tempfile.TemporaryDirectory() as directory:
             self.enabled_project(directory)
             payload = '{"hook_event_name":"Notification","notification_type":"idle_prompt","cwd":"' + directory + '"}'
-            with patch.dict(os.environ, {"CLAUDE_VOICE_IDLE": "1"}, clear=False), patch.object(voice_brief, "user_name", return_value="Ana"), patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+            with patch.dict(os.environ, {"CLAUDE_VOICE_IDLE": "1"}, clear=False), patch.object(voice_brief, "user_name", return_value="Ana"), patch.object(voice_brief, "deliver") as deliver, patch.object(sys, "stdin", io.StringIO(payload)):
                 voice_brief.hook()
-            speak.assert_called_once_with(voice_brief.message(voice_brief.LOCALE, "idle", name="Ana, "))
+            deliver.assert_called_once_with(directory, voice_brief.message(voice_brief.LOCALE, "idle", name="Ana, "), "notification")
 
     def test_notification_is_silent_outside_an_activated_project(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = '{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"' + directory + '"}'
-            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch.object(sys, "stdin", io.StringIO(payload)):
                 voice_brief.hook()
-            speak.assert_not_called()
+            deliver.assert_not_called()
 
     def test_stop_is_silent_after_project_deactivation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -62,14 +62,14 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 '{"hook_event_name":"Stop","cwd":"' + directory
                 + '","last_assistant_message":"[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]"}'
             )
-            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch.object(sys, "stdin", io.StringIO(payload)):
                 voice_brief.hook()
-            speak.assert_called_once_with("Brief.")
+            deliver.assert_called_once_with(directory, "Brief.")
 
             target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
-            with patch.object(voice_brief, "speak_detached") as speak, patch.object(sys, "stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch.object(sys, "stdin", io.StringIO(payload)):
                 voice_brief.hook()
-            speak.assert_not_called()
+            deliver.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import sys
 import time
 from hashlib import sha256
 from pathlib import Path
+from typing import Optional
 
 import fcntl
 
@@ -25,6 +26,7 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
+from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
@@ -43,16 +45,20 @@ def extract_brief(message: str) -> str:
     return extract_audio_brief(message)
 
 
-def speak(text: str) -> None:
+def speak(text: str) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
-        return
+        return False
     if os.environ.get("VOICE_BRIEF_DRY_RUN") == "1":
         print(text, file=sys.stderr)
-        return
+        return True
     if platform.system() == "Darwin":
         rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
-        subprocess.run(["say", "-r", rate], input=text, text=True)
+        try:
+            return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+        except OSError:
+            return False
+    return False
 
 
 def is_recent_delivery(text: str, key: str) -> bool:
@@ -79,21 +85,54 @@ def is_recent_delivery(text: str, key: str) -> bool:
     return duplicate
 
 
-def speak_detached(text: str, remember: bool = True, dedupe_key: str = "") -> None:
+def speak_detached(
+    text: str,
+    remember: bool = True,
+    dedupe_key: str = "",
+    deduplicate: bool = True,
+    brief_id: Optional[int] = None,
+) -> bool:
+    """Start a worker; the worker marks a brief heard after successful speech."""
     if not text or MUTED.exists():
-        return
+        return False
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if deduplicate and is_recent_delivery(text, dedupe_key):
+        return False
+    command = [sys.executable, str(Path(__file__).resolve()), "--speak", text]
+    if remember:
+        command.append("--remember")
+    if brief_id is not None:
+        command.extend(["--brief-id", str(brief_id)])
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    return True
+
+
+def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
+    """Deduplicate an event, store it, then speak it when the project allows it."""
     if is_recent_delivery(text, dedupe_key):
         return
-    if remember:
-        LAST_BRIEF.write_text(text, encoding="utf-8")
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        brief_id, mode, _ = record("codex", cwd, text, kind)
+    except (OSError, ValueError):
+        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False)
+        return
+    if mode == "speak":
+        speak_detached(
+            text,
+            remember=kind == "brief",
+            dedupe_key=dedupe_key,
+            deduplicate=False,
+            brief_id=brief_id,
+        )
 
 
 def handle_hook() -> None:
@@ -106,7 +145,7 @@ def handle_hook() -> None:
     if event == "PermissionRequest":
         if not project_is_enabled(payload.get("cwd", ""), "AGENTS.md"):
             return
-        speak_detached(message(LOCALE, "permission"), remember=False, dedupe_key=event_key)
+        deliver(payload.get("cwd", ""), message(LOCALE, "permission"), "notification", event_key)
         return
     if event != "Stop" or payload.get("stop_hook_active"):
         return
@@ -115,7 +154,17 @@ def handle_hook() -> None:
     brief = extract_brief(payload.get("last_assistant_message", ""))
     if not brief:
         return
-    speak_detached(brief, dedupe_key=event_key)
+    deliver(payload.get("cwd", ""), brief, "brief", event_key)
+
+
+def optional_brief_id(argv: list[str]) -> Optional[int]:
+    if "--brief-id" not in argv:
+        return None
+    index = argv.index("--brief-id") + 1
+    try:
+        return int(argv[index])
+    except (IndexError, ValueError):
+        return None
 
 
 def main(argv: list[str]) -> int:
@@ -127,7 +176,13 @@ def main(argv: list[str]) -> int:
         speak(LAST_BRIEF.read_text(encoding="utf-8"))
     elif "--speak" in argv:
         index = argv.index("--speak")
-        speak(argv[index + 1] if index + 1 < len(argv) else "")
+        text = argv[index + 1] if index + 1 < len(argv) else ""
+        if speak(text):
+            if "--remember" in argv:
+                LAST_BRIEF.write_text(text, encoding="utf-8")
+            brief_id = optional_brief_id(argv)
+            if brief_id is not None:
+                mark_heard(brief_id)
     elif "--mute" in argv:
         MUTED.touch()
         print(message(LOCALE, "voice_off"))

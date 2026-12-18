@@ -17,20 +17,21 @@ class CodexVoiceBriefTests(unittest.TestCase):
     def test_permission_notification_requires_an_activated_project(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
-            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch("sys.stdin", io.StringIO(payload)):
                 voice_brief.handle_hook()
-            speak.assert_not_called()
+            deliver.assert_not_called()
 
             Path(directory, "AGENTS.md").write_text(
                 "<!-- agent-voice-inbox:start -->\n<!-- agent-voice-inbox:end -->\n",
                 encoding="utf-8",
             )
-            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch("sys.stdin", io.StringIO(payload)):
                 voice_brief.handle_hook()
-            speak.assert_called_once_with(
+            deliver.assert_called_once_with(
+                directory,
                 voice_brief.message(voice_brief.LOCALE, "permission"),
-                remember=False,
-                dedupe_key="PermissionRequest:",
+                "notification",
+                "PermissionRequest:",
             )
 
     def test_stop_is_silent_after_project_deactivation(self):
@@ -47,14 +48,14 @@ class CodexVoiceBriefTests(unittest.TestCase):
                     "last_assistant_message": "[[AUDIO_BRIEF]] Brief. [[/AUDIO_BRIEF]]",
                 }
             )
-            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch("sys.stdin", io.StringIO(payload)):
                 voice_brief.handle_hook()
-            speak.assert_called_once_with("Brief.", dedupe_key="Stop:")
+            deliver.assert_called_once_with(directory, "Brief.", "brief", "Stop:")
 
             target.write_text("Project instructions without voice briefs.\n", encoding="utf-8")
-            with patch.object(voice_brief, "speak_detached") as speak, patch("sys.stdin", io.StringIO(payload)):
+            with patch.object(voice_brief, "deliver") as deliver, patch("sys.stdin", io.StringIO(payload)):
                 voice_brief.handle_hook()
-            speak.assert_not_called()
+            deliver.assert_not_called()
     def test_extracts_audio_brief(self):
         message = """Resposta visível.
 <!-- AUDIO_BRIEF -->
@@ -102,7 +103,9 @@ Pergunta.
             with patch.object(voice_brief.subprocess, "Popen") as popen:
                 voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
                 command = popen.call_args.args[0]
-                self.assertEqual(command[-2:], ["--speak", "Brief atual."])
+                self.assertIn("--speak", command)
+                self.assertEqual(command[command.index("--speak") + 1], "Brief atual.")
+                self.assertIn("--remember", command)
                 voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
                 self.assertEqual(popen.call_count, 1)
         (
@@ -112,6 +115,61 @@ Pergunta.
             voice_brief.RECENT_DELIVERY,
             voice_brief.DELIVERY_LOCK,
         ) = original
+
+    def test_delivery_deduplicates_before_recording_an_inbox_item(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=True), patch.object(
+            voice_brief, "record"
+        ) as record, patch.object(voice_brief, "speak_detached") as speak:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        record.assert_not_called()
+        speak.assert_not_called()
+
+    def test_delivery_keeps_item_unheard_when_speech_does_not_start(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=False), patch.object(
+            voice_brief, "record", return_value=(17, "speak", "/project")
+        ), patch.object(voice_brief, "speak_detached", return_value=False) as speak, patch.object(
+            voice_brief, "mark_heard"
+        ) as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        speak.assert_called_once_with(
+            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False, brief_id=17
+        )
+        mark_heard.assert_not_called()
+
+    def test_delivery_leaves_heard_state_to_the_playback_worker(self):
+        with patch.object(voice_brief, "is_recent_delivery", return_value=False), patch.object(
+            voice_brief, "record", return_value=(17, "speak", "/project")
+        ), patch.object(voice_brief, "speak_detached") as speak, patch.object(
+            voice_brief, "mark_heard"
+        ) as mark_heard:
+            voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
+        speak.assert_called_once_with(
+            "Brief atual.",
+            remember=True,
+            dedupe_key="Stop:turn-1",
+            deduplicate=False,
+            brief_id=17,
+        )
+        mark_heard.assert_not_called()
+
+    def test_playback_worker_marks_heard_only_after_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
+                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
+            ), patch.object(voice_brief, "speak", return_value=False), patch.object(
+                voice_brief, "mark_heard"
+            ) as mark_heard:
+                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
+            mark_heard.assert_not_called()
+
+            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
+                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
+            ), patch.object(voice_brief, "speak", return_value=True), patch.object(
+                voice_brief, "mark_heard"
+            ) as mark_heard:
+                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
+            mark_heard.assert_called_once_with(17)
 
 
 if __name__ == "__main__":

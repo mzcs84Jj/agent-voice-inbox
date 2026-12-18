@@ -1,0 +1,595 @@
+import Combine
+import AppKit
+import Darwin
+import Foundation
+import SwiftUI
+
+struct InboxBrief: Codable, Identifiable {
+    let id: Int
+    let provider: String
+    let project_path: String
+    let kind: String
+    let body: String
+    let created_at: Int
+    let heard_at: Int?
+    let discarded_at: Int?
+    let delivery_mode: String
+
+    var isUnread: Bool { heard_at == nil }
+    var projectName: String { URL(fileURLWithPath: project_path).lastPathComponent }
+    var createdAtText: String {
+        Date(timeIntervalSince1970: TimeInterval(created_at)).formatted(date: .numeric, time: .shortened)
+    }
+}
+
+struct InboxProject: Codable, Identifiable {
+    let path: String
+    let delivery_mode: String
+
+    var id: String { path }
+    var name: String { URL(fileURLWithPath: path).lastPathComponent }
+}
+
+private enum InboxTab: Hashable {
+    case inbox
+    case history
+}
+
+@MainActor
+final class InboxStore: ObservableObject {
+    @Published private(set) var briefs: [InboxBrief] = []
+    @Published private(set) var projects: [InboxProject] = []
+    @Published private(set) var errorMessage: String?
+
+    private let runtimeScript: String
+    private let changeTokenPath: String
+    private var inboxWatcher: DispatchSourceFileSystemObject?
+    private var pendingRefresh: DispatchWorkItem?
+
+    init() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        runtimeScript = ProcessInfo.processInfo.environment["AGENT_VOICE_INBOX_HOME"]
+            .map { "\($0)/agent-voice-inbox.py" }
+            ?? "\(home)/.agent-voice-inbox/agent-voice-inbox.py"
+        changeTokenPath = "\(home)/.agent-voice-inbox/inbox.changed"
+        watchInboxChanges()
+    }
+
+    deinit {
+        inboxWatcher?.cancel()
+    }
+
+    func refresh() {
+        Task.detached { [runtimeScript] in
+            do {
+                let data = try Self.run(runtimeScript, ["inbox", "list", "--json"])
+                let decoded = try JSONDecoder().decode([InboxBrief].self, from: data)
+                let projectsData = try Self.run(runtimeScript, ["inbox", "projects", "--json"])
+                let decodedProjects = try JSONDecoder().decode([InboxProject].self, from: projectsData)
+                await MainActor.run {
+                    self.briefs = decoded
+                    self.projects = decodedProjects
+                    self.errorMessage = nil
+                }
+            } catch {
+                await MainActor.run { self.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    func play(_ brief: InboxBrief) {
+        runAction(["inbox", "play", "--id", String(brief.id)])
+    }
+
+    func discard(_ brief: InboxBrief) {
+        runAction(["inbox", "discard", "--id", String(brief.id)])
+    }
+
+    func setMode(project: String, mode: String) {
+        projects = projects.map { item in
+            item.path == project ? InboxProject(path: item.path, delivery_mode: mode) : item
+        }
+        runAction(["inbox", "set-mode", "--project", project, "--mode", mode])
+    }
+
+    func sendAllToInbox() {
+        projects = projects.map { InboxProject(path: $0.path, delivery_mode: "inbox") }
+        runAction(["inbox", "set-all-mode", "--mode", "inbox"])
+    }
+
+    func addProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Select a project that already has Agent Voice Inbox enabled."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runAction(["inbox", "add-project", "--project", url.path])
+    }
+
+    func mode(for project: String) -> String {
+        projects.first(where: { $0.path == project })?.delivery_mode ?? "inbox"
+    }
+
+    private func runAction(_ arguments: [String]) {
+        Task.detached { [runtimeScript] in
+            do {
+                _ = try Self.run(runtimeScript, arguments)
+                await MainActor.run { self.refresh() }
+            } catch {
+                await MainActor.run { self.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private func watchInboxChanges() {
+        let tokenURL = URL(fileURLWithPath: changeTokenPath)
+        try? FileManager.default.createDirectory(at: tokenURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: changeTokenPath) {
+            FileManager.default.createFile(atPath: changeTokenPath, contents: Data())
+        }
+
+        let fileDescriptor = open(changeTokenPath, O_EVTONLY)
+        guard fileDescriptor >= 0 else { return }
+        let watcher = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fileDescriptor,
+            eventMask: [.write, .attrib, .rename, .delete, .revoke],
+            queue: .main
+        )
+        watcher.setEventHandler { [weak self, weak watcher] in
+            guard let self, let watcher else { return }
+            let events = watcher.data
+            if events.contains(.rename) || events.contains(.delete) || events.contains(.revoke) {
+                watcher.cancel()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.watchInboxChanges() }
+            }
+            self.scheduleRefresh()
+        }
+        watcher.setCancelHandler { close(fileDescriptor) }
+        inboxWatcher?.cancel()
+        inboxWatcher = watcher
+        watcher.resume()
+    }
+
+    private func scheduleRefresh() {
+        pendingRefresh?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in self?.refresh() }
+        pendingRefresh = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
+    }
+
+    nonisolated private static func run(_ script: String, _ arguments: [String]) throws -> Data {
+        let process = Process()
+        let output = Pipe()
+        let standardError = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", script] + arguments
+        process.standardOutput = output
+        process.standardError = standardError
+        try process.run()
+
+        let group = DispatchGroup()
+        let stdout = ProcessOutput()
+        let stderr = ProcessOutput()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdout.set(output.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderr.set(standardError.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+        process.waitUntilExit()
+        group.wait()
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: stderr.value, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw NSError(
+                domain: "AgentVoiceInbox",
+                code: Int(process.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: detail?.isEmpty == false ? detail! : "The local inbox command failed."]
+            )
+        }
+        return stdout.value
+    }
+}
+
+private final class ProcessOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func set(_ data: Data) {
+        lock.lock()
+        self.data = data
+        lock.unlock()
+    }
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+}
+
+struct InboxView: View {
+    @EnvironmentObject private var store: InboxStore
+    let openPersistentWindow: (() -> Void)?
+    let openProjectManager: (() -> Void)?
+    let isStandalone: Bool
+    @State private var selectedTab: InboxTab = .inbox
+
+    private var inboxBriefs: [InboxBrief] {
+        store.briefs.filter(\.isUnread)
+    }
+
+    private var historyBriefs: [InboxBrief] {
+        store.briefs.filter { !$0.isUnread }
+    }
+
+    init(
+        openPersistentWindow: (() -> Void)? = nil,
+        openProjectManager: (() -> Void)? = nil,
+        isStandalone: Bool = false
+    ) {
+        self.openPersistentWindow = openPersistentWindow
+        self.openProjectManager = openProjectManager
+        self.isStandalone = isStandalone
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Agent Voice Inbox").font(.headline)
+                Spacer()
+                if let openPersistentWindow {
+                    Button("Open window") { openPersistentWindow() }
+                }
+                if let openProjectManager {
+                    Button("Projects") { openProjectManager() }
+                }
+                Button("Refresh") { store.refresh() }
+            }
+
+            if let error = store.errorMessage {
+                Text(error).foregroundStyle(.red).font(.caption)
+            }
+
+            TabView(selection: $selectedTab) {
+                BriefList(
+                    briefs: inboxBriefs,
+                    emptyTitle: "Inbox is clear",
+                    emptyDescription: "New briefs from enabled projects appear here.",
+                    store: store
+                )
+                .tabItem { Label("Inbox (\(inboxBriefs.count))", systemImage: "tray") }
+                .tag(InboxTab.inbox)
+
+                BriefList(
+                    briefs: historyBriefs,
+                    emptyTitle: "No recent history",
+                    emptyDescription: "Briefs move here after you play them.",
+                    store: store
+                )
+                .tabItem { Label("History", systemImage: "clock") }
+                .tag(InboxTab.history)
+            }
+            .frame(minHeight: 260)
+
+        }
+        .padding()
+        .frame(
+            minWidth: 460,
+            idealWidth: isStandalone ? 620 : 460,
+            maxWidth: isStandalone ? nil : 460,
+            minHeight: 520,
+            idealHeight: isStandalone ? 680 : 520,
+            maxHeight: isStandalone ? nil : 520
+        )
+        .task { store.refresh() }
+    }
+}
+
+private struct ProjectsView: View {
+    @EnvironmentObject private var store: InboxStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Projects").font(.headline)
+                Spacer()
+                Button("Add project…") { store.addProject() }
+                Button("Refresh") { store.refresh() }
+            }
+
+            if store.projects.isEmpty {
+                ContentUnavailableView(
+                    "No configured projects",
+                    systemImage: "folder",
+                    description: Text("Add a project that already has Agent Voice Inbox enabled.")
+                )
+            } else {
+                List(store.projects) { project in
+                    HStack {
+                        Text(project.name).lineLimit(1)
+                        Spacer()
+                        Picker("Delivery", selection: Binding(
+                            get: { store.mode(for: project.path) },
+                            set: { store.setMode(project: project.path, mode: $0) }
+                        )) {
+                            Text("Speak").tag("speak")
+                            Text("Inbox").tag("inbox")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 150)
+                    }
+                }
+            }
+
+            Divider()
+            HStack {
+                Text("Send all projects to Inbox to stop immediate playback.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Send All to Inbox") { store.sendAllToInbox() }
+            }
+        }
+        .padding()
+        .frame(minWidth: 460, minHeight: 360)
+        .task { store.refresh() }
+    }
+}
+
+private struct BriefList: View {
+    let briefs: [InboxBrief]
+    let emptyTitle: String
+    let emptyDescription: String
+    @ObservedObject var store: InboxStore
+
+    var body: some View {
+        if briefs.isEmpty {
+            ContentUnavailableView(emptyTitle, systemImage: "tray", description: Text(emptyDescription))
+        } else {
+            List(briefs) { brief in
+                BriefRow(brief: brief, store: store)
+            }
+        }
+    }
+}
+
+private struct BriefRow: View {
+    let brief: InboxBrief
+    @ObservedObject var store: InboxStore
+    @State private var isExpanded = false
+
+    private var canExpand: Bool {
+        brief.body.count > 180
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(brief.projectName).font(.subheadline).bold()
+                Text(brief.provider.capitalized).foregroundStyle(.secondary)
+                Text(brief.createdAtText).foregroundStyle(.secondary).font(.caption)
+                Spacer()
+                if brief.isUnread { Text("New").foregroundStyle(.blue) }
+            }
+            Text(brief.body).lineLimit(isExpanded ? nil : 3)
+            HStack {
+                Button("Play") { store.play(brief) }
+                Button("Discard", role: .destructive) { store.discard(brief) }
+                if canExpand {
+                    Button(isExpanded ? "Show less" : "Show more") { isExpanded.toggle() }
+                }
+                Spacer()
+                Text(brief.kind.capitalized).foregroundStyle(.secondary).font(.caption)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let store = InboxStore()
+    private let popover = NSPopover()
+    private let popoverSize = NSSize(width: 460, height: 520)
+    private var statusItem: NSStatusItem?
+    private var inboxWindow: NSWindow?
+    private var projectsWindow: NSWindow?
+    private var subscriptions = Set<AnyCancellable>()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        popover.behavior = .transient
+        popover.contentSize = popoverSize
+        popover.contentViewController = NSHostingController(
+            rootView: InboxView(
+                openPersistentWindow: { [weak self] in self?.showInboxWindow() },
+                openProjectManager: { [weak self] in self?.showProjectsWindow() }
+            )
+            .environmentObject(store)
+        )
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.target = self
+        item.button?.action = #selector(handleStatusItemClick(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        item.button?.imagePosition = .imageOnly
+        item.button?.toolTip = "Agent Voice Inbox"
+        statusItem = item
+
+        store.$briefs
+            .receive(on: RunLoop.main)
+            .sink { [weak self] briefs in self?.updateStatusIcon(unreadCount: briefs.filter(\.isUnread).count) }
+            .store(in: &subscriptions)
+        updateStatusIcon(unreadCount: 0)
+        store.refresh()
+    }
+
+    @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showContextMenu(from: sender)
+            return
+        }
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            popover.contentSize = popoverSize
+            popover.contentViewController?.preferredContentSize = popoverSize
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    private func showContextMenu(from button: NSStatusBarButton) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Inbox Window", action: #selector(openInboxWindowFromMenu), keyEquivalent: "")
+        menu.addItem(withTitle: "Manage Projects…", action: #selector(openProjectsWindowFromMenu), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Send All Projects to Inbox", action: #selector(sendAllProjectsToInbox), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Agent Voice Inbox", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) {
+            item.target = self
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
+    }
+
+    @objc private func openInboxWindowFromMenu() {
+        showInboxWindow()
+    }
+
+    @objc private func openProjectsWindowFromMenu() {
+        showProjectsWindow()
+    }
+
+    @objc private func sendAllProjectsToInbox() {
+        store.sendAllToInbox()
+    }
+
+    private func showInboxWindow() {
+        if let inboxWindow {
+            inboxWindow.makeKeyAndOrderFront(nil)
+        } else {
+            let controller = NSHostingController(
+                rootView: InboxView(
+                    openProjectManager: { [weak self] in self?.showProjectsWindow() },
+                    isStandalone: true
+                )
+                .environmentObject(store)
+            )
+            let window = NSWindow(contentViewController: controller)
+            window.title = "Agent Voice Inbox"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 620, height: 680))
+            window.minSize = NSSize(width: 460, height: 520)
+            window.contentMinSize = NSSize(width: 460, height: 520)
+            window.contentMaxSize = NSSize(width: 760, height: 800)
+            window.maxSize = maximumWindowSize(for: window)
+            window.setFrameAutosaveName("AgentVoiceInboxWindowV3")
+            window.isReleasedWhenClosed = false
+            window.center()
+            constrainWindowToVisibleFrame(window)
+            inboxWindow = window
+            window.makeKeyAndOrderFront(nil)
+        }
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, let window = self.inboxWindow else { return }
+            window.maxSize = self.maximumWindowSize(for: window)
+            self.constrainWindowToVisibleFrame(window)
+        }
+    }
+
+    private func showProjectsWindow() {
+        if let projectsWindow {
+            projectsWindow.makeKeyAndOrderFront(nil)
+        } else {
+            let controller = NSHostingController(rootView: ProjectsView().environmentObject(store))
+            let window = NSWindow(contentViewController: controller)
+            window.title = "Agent Voice Inbox Projects"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 520, height: 440))
+            window.minSize = NSSize(width: 460, height: 360)
+            window.contentMinSize = NSSize(width: 460, height: 360)
+            window.contentMaxSize = NSSize(width: 760, height: 720)
+            window.maxSize = maximumWindowSize(for: window)
+            window.setFrameAutosaveName("AgentVoiceInboxProjectsWindowV3")
+            window.isReleasedWhenClosed = false
+            window.center()
+            constrainWindowToVisibleFrame(window)
+            projectsWindow = window
+            window.makeKeyAndOrderFront(nil)
+        }
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, let window = self.projectsWindow else { return }
+            window.maxSize = self.maximumWindowSize(for: window)
+            self.constrainWindowToVisibleFrame(window)
+        }
+    }
+
+    private func constrainWindowToVisibleFrame(_ window: NSWindow) {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame.insetBy(dx: 16, dy: 16)
+        var frame = window.frame
+        frame.size.width = min(max(frame.width, window.minSize.width), visible.width)
+        frame.size.height = min(max(frame.height, window.minSize.height), visible.height)
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        window.setFrame(frame, display: true)
+    }
+
+    private func maximumWindowSize(for window: NSWindow) -> NSSize {
+        guard let screen = window.screen ?? NSScreen.main else {
+            return NSSize(width: 1_200, height: 900)
+        }
+        let visible = screen.visibleFrame.insetBy(dx: 16, dy: 16)
+        return visible.size
+    }
+
+    private func updateStatusIcon(unreadCount: Int) {
+        statusItem?.button?.image = statusImage(unreadCount: unreadCount)
+        statusItem?.button?.setAccessibilityLabel(
+            unreadCount > 0 ? "Agent Voice Inbox, \(unreadCount) unread briefs" : "Agent Voice Inbox"
+        )
+    }
+
+    private func statusImage(unreadCount: Int) -> NSImage {
+        let image = NSImage(size: NSSize(width: 23, height: 20))
+        image.lockFocus()
+
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let appIcon = NSImage(contentsOf: iconURL) {
+            appIcon.draw(in: NSRect(x: 0, y: 1, width: 19, height: 19))
+        }
+
+        if unreadCount > 0 {
+            let badgeFrame = NSRect(x: 14, y: 0, width: 8, height: 8)
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: badgeFrame).fill()
+            let border = NSBezierPath(ovalIn: badgeFrame)
+            border.lineWidth = 1
+            NSColor.white.setStroke()
+            border.stroke()
+        }
+
+        image.unlockFocus()
+        image.isTemplate = false
+        return image
+    }
+}
+
+@main
+struct AgentVoiceInboxApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        Settings { EmptyView() }
+    }
+}

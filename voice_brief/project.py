@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Optional, Sequence
 
+from voice_brief.inbox import ensure_project, remove_project
+
 
 START = "<!-- agent-voice-inbox:start -->"
 END = "<!-- agent-voice-inbox:end -->"
@@ -19,16 +21,16 @@ def locale_name(value: str) -> str:
     return "Portuguese (Brazil)" if value.lower().startswith("pt") else "English"
 
 
-def example_labels(language: str) -> str:
+def example_brief(language: str) -> str:
     if language.lower().startswith("pt"):
-        return "Resultado: ... Mudança principal: ... Risco ou atenção: ..."
-    return "Result: ... Main change: ... Risk or attention: ..."
+        return "O endpoint permite o cadastro e nenhuma alteração foi feita. Não há risco relevante."
+    return "The endpoint allows registration and no code was changed. There is no relevant risk."
 
 
 def section(agent: str, language: str) -> str:
     _, template_name = TARGETS[agent]
     template = (ROOT / "templates" / template_name).read_text(encoding="utf-8")
-    return f"{START}\n{template.format(language=locale_name(language), example=example_labels(language)).strip()}\n{END}\n"
+    return f"{START}\n{template.format(language=locale_name(language), example=example_brief(language)).strip()}\n{END}\n"
 
 
 def replace_section(existing: str, replacement: str) -> str:
@@ -57,6 +59,7 @@ def enable(project: Path, agent: str, language: str) -> None:
     path = target_path(project, agent)
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
     path.write_text(replace_section(existing, section(agent, language)), encoding="utf-8")
+    ensure_project(str(project))
     print(f"Enabled voice briefs for {agent} in {path}.")
 
 
@@ -74,6 +77,13 @@ def disable(project: Path, agent: str) -> None:
         path.write_text(updated, encoding="utf-8")
     else:
         path.unlink()
+    if not any(
+        target_path(project, candidate).exists()
+        and START in target_path(project, candidate).read_text(encoding="utf-8")
+        and END in target_path(project, candidate).read_text(encoding="utf-8")
+        for candidate in TARGETS
+    ):
+        remove_project(str(project))
     print(f"Disabled voice briefs for {agent} in {path}.")
 
 

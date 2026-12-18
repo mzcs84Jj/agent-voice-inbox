@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 SOURCE_HOME = Path(__file__).resolve().parents[1]
 PACKAGE_HOME = Path(os.environ.get("AGENT_VOICE_INBOX_HOME", Path.home() / ".agent-voice-inbox"))
@@ -31,6 +32,7 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
+from voice_brief.inbox import mark_heard, record
 from voice_brief.locales import message, resolve_locale
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -83,13 +85,13 @@ def extract_brief(message: str) -> str:
     return ""
 
 
-def speak(text: str) -> None:
+def speak(text: str) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
-        return
+        return False
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1":
         print(text)
-        return
+        return True
 
     system = platform.system()
     if system == "Darwin":
@@ -104,7 +106,8 @@ def speak(text: str) -> None:
         if voice and voice.lower() != "system":
             cmd[1:1] = ["-v", voice]
         if subprocess.run(cmd, input=text, text=True).returncode != 0:
-            subprocess.run(["say"], input=text, text=True)
+            return subprocess.run(["say"], input=text, text=True).returncode == 0
+        return True
     elif system == "Windows":
         # Text travels via stdin, never interpolated into the script.
         script = (
@@ -112,10 +115,10 @@ def speak(text: str) -> None:
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
             "$s.Rate = 1; $s.Speak([Console]::In.ReadToEnd())"
         )
-        subprocess.run(
+        return subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
             input=text, text=True,
-        )
+        ).returncode == 0
     else:  # Linux: prefer a local neural voice if Piper is set up
         piper_model = os.environ.get("CLAUDE_VOICE_PIPER_MODEL")
         if piper_model and shutil.which("piper") and shutil.which("aplay"):
@@ -123,34 +126,52 @@ def speak(text: str) -> None:
                 ["piper", "--model", piper_model, "--output-raw"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
-            subprocess.run(
+            result = subprocess.run(
                 ["aplay", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
                 stdin=piper.stdout,
             )
             piper.communicate(text)
+            return result.returncode == 0
         elif shutil.which("espeak-ng"):
-            subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True)
+            return subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True).returncode == 0
         elif shutil.which("spd-say"):
-            subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text])
+            return subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text]).returncode == 0
         else:
             print("No local TTS found (piper, espeak-ng or spd-say).", file=sys.stderr)
+            return False
 
 
-def speak_detached(text: str) -> None:
-    """Return immediately so the hook never blocks Claude Code."""
+def speak_detached(text: str, brief_id: Optional[int] = None) -> bool:
+    """Start a worker; the worker marks a brief heard after successful speech."""
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1" or MUTED.exists():
-        speak(text)
-        return
+        return speak(text)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    LAST_BRIEF.write_text(text, encoding="utf-8")
     kwargs = {}
     if platform.system() != "Windows":
         kwargs["start_new_session"] = True
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--speak", text],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, **kwargs,
-    )
+    command = [sys.executable, str(Path(__file__).resolve()), "--speak", text]
+    if brief_id is not None:
+        command.extend(["--brief-id", str(brief_id)])
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, **kwargs,
+        )
+    except OSError:
+        return False
+    return True
+
+
+def deliver(cwd: str, text: str, kind: str = "brief") -> None:
+    """Store every event locally, then speak only for projects set to speak."""
+    try:
+        brief_id, mode, _ = record("claude", cwd, text, kind)
+    except (OSError, ValueError):
+        speak_detached(text)
+        return
+    if mode == "speak":
+        speak_detached(text, brief_id=brief_id)
 
 
 def hook() -> int:
@@ -174,7 +195,7 @@ def hook() -> int:
             if os.environ.get("CLAUDE_VOICE_IDLE") == "1":
                 name = user_name()
                 prefix = f"{name}, " if name else ""
-                speak_detached(message(LOCALE, "idle", name=prefix))
+                deliver(payload.get("cwd", ""), message(LOCALE, "idle", name=prefix), "notification")
             return 0
         spoken = {
             "permission_prompt": message(LOCALE, "permission"),
@@ -184,14 +205,24 @@ def hook() -> int:
         }.get(kind)
         if kind == "auth_success":
             return 0
-        speak_detached(spoken or message(LOCALE, "attention"))
+        deliver(payload.get("cwd", ""), spoken or message(LOCALE, "attention"), "notification")
     else:  # Stop and anything else carrying the final message
         if not project_is_enabled(payload.get("cwd", ""), "CLAUDE.md"):
             return 0
         brief = extract_brief(payload.get("last_assistant_message", ""))
         if brief:
-            speak_detached(brief)
+            deliver(payload.get("cwd", ""), brief)
     return 0
+
+
+def optional_brief_id(argv) -> Optional[int]:
+    if "--brief-id" not in argv:
+        return None
+    index = argv.index("--brief-id") + 1
+    try:
+        return int(argv[index])
+    except (IndexError, ValueError):
+        return None
 
 
 def main(argv) -> int:
@@ -209,7 +240,12 @@ def main(argv) -> int:
             speak(LAST_BRIEF.read_text(encoding="utf-8"))
     elif "--speak" in argv:
         idx = argv.index("--speak")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else "")
+        text = argv[idx + 1] if idx + 1 < len(argv) else ""
+        if speak(text):
+            LAST_BRIEF.write_text(text, encoding="utf-8")
+            brief_id = optional_brief_id(argv)
+            if brief_id is not None:
+                mark_heard(brief_id)
     elif "--test" in argv:
         idx = argv.index("--test")
         speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))

@@ -75,6 +75,11 @@ do projeto e faça commit apenas se isso fizer sentido naquele repositório.
 Abra uma nova sessão do Claude Code ou Codex depois de ativar o projeto para
 que as novas instruções sejam carregadas.
 
+Também é possível fazer isso pelo app macOS: abra **Projects**, escolha
+**Enable project**, selecione a pasta e depois Claude, Codex ou ambos, além do
+idioma do brief. O app acrescenta somente o próprio bloco marcado ao
+`CLAUDE.md` e/ou `AGENTS.md` selecionado.
+
 Para verificar ou desativar:
 
 ```bash
@@ -116,6 +121,10 @@ A reprodução é serializada entre Claude, Codex e o Play manual. Se um brief
 chegar enquanto outro áudio estiver falando, o worker local aguarda e só inicia
 depois que o áudio atual terminar. Um brief só vai para o Histórico quando a
 própria reprodução for concluída com sucesso.
+
+Enquanto um áudio estiver tocando, o app mostra **Pause**, **Resume** e
+**Stop**. Stop interrompe o áudio atual sem marcá-lo como ouvido; por isso, o
+brief continua na Inbox. Ele não descarta os demais briefs.
 
 ## App de inbox (macOS)
 

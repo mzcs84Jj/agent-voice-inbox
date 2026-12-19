@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from voice_brief.core import clean
-from voice_brief.playback import playback_lock
+from voice_brief.playback import active_playback, control_active_playback, playback_lock, run_active_process
 
 
 DEFAULT_DB_PATH = Path.home() / ".agent-voice-inbox" / "inbox.sqlite3"
@@ -270,16 +270,15 @@ def play(brief_id: int) -> None:
         if not body:
             raise ValueError(f"brief is no longer available for playback: {brief_id}")
         try:
-            result = subprocess.run(
-                ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
-                input=body,
-                text=True,
-                check=False,
+            returncode = run_active_process(
+                ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")], body
             )
         except OSError as error:
             raise RuntimeError(f"could not start local speech: {error}") from error
-        if result.returncode != 0:
-            raise RuntimeError(f"local speech failed with exit code {result.returncode}")
+        if returncode == -15:
+            return
+        if returncode != 0:
+            raise RuntimeError(f"local speech failed with exit code {returncode}")
         mark_heard(brief_id)
 
 
@@ -299,6 +298,9 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
     play_parser.add_argument("--id", required=True, type=int)
     discard_parser = subparsers.add_parser("discard")
     discard_parser.add_argument("--id", required=True, type=int)
+    subparsers.add_parser("playback-status").add_argument("--json", action="store_true")
+    playback_parser = subparsers.add_parser("playback")
+    playback_parser.add_argument("action", choices=("pause", "resume", "stop"))
     args = parser.parse_args(argv)
 
     if args.action == "list":
@@ -329,6 +331,18 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
             return 1
     elif args.action == "discard":
         discard(args.id)
+    elif args.action == "playback-status":
+        status = active_playback()
+        if args.json:
+            print(json.dumps(status))
+        elif status:
+            print("paused" if status.get("paused") else "playing")
+        else:
+            print("idle")
+    elif args.action == "playback":
+        if not control_active_playback(args.action):
+            print("No active playback.", file=sys.stderr)
+            return 1
     return 0
 
 

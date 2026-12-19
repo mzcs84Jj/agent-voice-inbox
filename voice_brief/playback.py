@@ -8,6 +8,7 @@ import subprocess
 import threading
 import uuid
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Sequence
 
@@ -38,7 +39,15 @@ def playback_change_token_path() -> Path:
 
 
 def playback_socket_path() -> Path:
-    return playback_directory() / "active-playback.sock"
+    """Keep the Unix socket below platform pathname limits.
+
+    Database paths may be arbitrarily deep. `/tmp` is short on macOS, while
+    the user ID and a database-derived digest keep simultaneous installations
+    isolated from each other.
+    """
+    identity = str(playback_lock_path()).encode("utf-8")
+    user_id = getattr(os, "getuid", lambda: 0)()
+    return Path("/tmp") / f"agent-voice-{user_id}-{sha256(identity).hexdigest()[:12]}.sock"
 
 
 def notify_playback_change() -> None:
@@ -172,11 +181,28 @@ class PlaybackControlServer:
 @contextmanager
 def active_playback_process(process: subprocess.Popen) -> Iterator[None]:
     server = PlaybackControlServer(process, uuid.uuid4().hex)
-    server.start()
+    try:
+        server.start()
+    except Exception:
+        _terminate_process(process)
+        raise
     try:
         yield
     finally:
         server.close()
+
+
+def _terminate_process(process: subprocess.Popen) -> None:
+    """Avoid orphaned speech when control-server startup fails."""
+    try:
+        process.terminate()
+        process.wait(timeout=1)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+            process.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def run_active_process(command: Sequence[str], text: str) -> int:

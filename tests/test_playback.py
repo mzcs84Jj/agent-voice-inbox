@@ -15,6 +15,8 @@ class FakeProcess:
     def __init__(self):
         self.signals = []
         self.text = None
+        self.terminated = False
+        self.killed = False
 
     def communicate(self, text):
         self.text = text
@@ -24,6 +26,15 @@ class FakeProcess:
 
     def send_signal(self, value):
         self.signals.append(value)
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        return self.returncode
 
 
 class PlaybackControlTests(unittest.TestCase):
@@ -82,3 +93,22 @@ class PlaybackControlTests(unittest.TestCase):
                 self.assertEqual(playback.run_active_process(["say"], "Brief."), 0)
             self.assertEqual(process.text, "Brief.")
             self.assertIsNone(playback._read_active_playback())
+
+    def test_socket_path_stays_short_for_a_long_database_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / ("nested-directory-" * 12) / "inbox.sqlite3"
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
+                path = playback.playback_socket_path()
+            self.assertEqual(path.parent, Path("/tmp"))
+            self.assertLess(len(str(path).encode("utf-8")), 104)
+
+    def test_control_server_startup_failure_terminates_the_speech_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "inbox.sqlite3"
+            process = FakeProcess()
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False), patch.object(
+                playback.subprocess, "Popen", return_value=process
+            ), patch.object(playback.PlaybackControlServer, "start", side_effect=OSError("socket failed")):
+                with self.assertRaisesRegex(OSError, "socket failed"):
+                    playback.run_active_process(["say"], "Brief.")
+            self.assertTrue(process.terminated)

@@ -111,6 +111,11 @@ and up to 100 briefs per project. The unread indicator updates from a local
 filesystem notification when the inbox changes; it does not poll the database
 on a timer.
 
+Playback is serialized across Claude, Codex, and manual Play. If a brief arrives
+while another audio is speaking, its local worker waits and starts only after the
+current audio finishes. A brief moves to History only when its own playback
+succeeds.
+
 ## Inbox app (macOS)
 
 The app runs from the menu bar and is installed at

@@ -26,8 +26,9 @@ elif PACKAGE_HOME.is_dir():
     sys.path.insert(0, str(PACKAGE_HOME))
 
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
-from voice_brief.inbox import mark_heard, record
+from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.playback import playback_lock
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
@@ -45,19 +46,31 @@ def extract_brief(message: str) -> str:
     return extract_audio_brief(message)
 
 
-def speak(text: str) -> bool:
+def finish_playback(success: bool, brief_id: Optional[int], mark_on_success: bool) -> bool:
+    if success and brief_id is not None and mark_on_success:
+        mark_heard(brief_id)
+    return success
+
+
+def speak(text: str, brief_id: Optional[int] = None, mark_on_success: bool = False) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
         return False
     if os.environ.get("VOICE_BRIEF_DRY_RUN") == "1":
         print(text, file=sys.stderr)
-        return True
+        return finish_playback(True, brief_id, mark_on_success)
     if platform.system() == "Darwin":
-        rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
-        try:
-            return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
-        except OSError:
-            return False
+        with playback_lock():
+            if MUTED.exists():
+                return False
+            if brief_id is not None and pending_brief_body(brief_id) is None:
+                return False
+            rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
+            try:
+                success = subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+            except OSError:
+                success = False
+            return finish_playback(success, brief_id, mark_on_success)
     return False
 
 
@@ -177,12 +190,10 @@ def main(argv: list[str]) -> int:
     elif "--speak" in argv:
         index = argv.index("--speak")
         text = argv[index + 1] if index + 1 < len(argv) else ""
-        if speak(text):
+        brief_id = optional_brief_id(argv)
+        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
             if "--remember" in argv:
                 LAST_BRIEF.write_text(text, encoding="utf-8")
-            brief_id = optional_brief_id(argv)
-            if brief_id is not None:
-                mark_heard(brief_id)
     elif "--mute" in argv:
         MUTED.touch()
         print(message(LOCALE, "voice_off"))

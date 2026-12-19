@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from voice_brief.core import clean
+from voice_brief.playback import playback_lock
 
 
 DEFAULT_DB_PATH = Path.home() / ".agent-voice-inbox" / "inbox.sqlite3"
@@ -228,25 +229,58 @@ def discard(brief_id: int) -> None:
     notify_change()
 
 
-def play(brief_id: int) -> None:
+def pending_brief_body(brief_id: int) -> Optional[str]:
+    """Return a brief only while it can still be played exactly once."""
     with connect() as connection:
-        row = connection.execute("SELECT body FROM briefs WHERE id = ? AND discarded_at IS NULL", (brief_id,)).fetchone()
-    if not row:
-        raise ValueError(f"brief not found: {brief_id}")
+        row = connection.execute(
+            "SELECT body FROM briefs WHERE id = ? AND discarded_at IS NULL AND heard_at IS NULL",
+            (brief_id,),
+        ).fetchone()
+    return row["body"] if row else None
+
+
+def available_brief_body(brief_id: int) -> Optional[str]:
+    """Return a brief unless it was discarded."""
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT body FROM briefs WHERE id = ? AND discarded_at IS NULL",
+            (brief_id,),
+        ).fetchone()
+    return row["body"] if row else None
+
+
+def brief_was_heard(brief_id: int) -> Optional[bool]:
+    """Capture whether Play was an explicit History replay before it waits."""
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT heard_at IS NOT NULL AS heard FROM briefs WHERE id = ? AND discarded_at IS NULL",
+            (brief_id,),
+        ).fetchone()
+    return bool(row["heard"]) if row else None
+
+
+def play(brief_id: int) -> None:
     if os.uname().sysname != "Darwin":
         raise RuntimeError("playback is currently available on macOS only")
-    try:
-        result = subprocess.run(
-            ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
-            input=row["body"],
-            text=True,
-            check=False,
-        )
-    except OSError as error:
-        raise RuntimeError(f"could not start local speech: {error}") from error
-    if result.returncode != 0:
-        raise RuntimeError(f"local speech failed with exit code {result.returncode}")
-    mark_heard(brief_id)
+    replaying_history = brief_was_heard(brief_id)
+    if replaying_history is None:
+        raise ValueError(f"brief is no longer available for playback: {brief_id}")
+    with playback_lock():
+        body = available_brief_body(brief_id) if replaying_history else pending_brief_body(brief_id)
+        if not body:
+            raise ValueError(f"brief is no longer available for playback: {brief_id}")
+        try:
+            result = subprocess.run(
+                ["say", "-r", os.environ.get("VOICE_BRIEF_RATE", "190")],
+                input=body,
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            raise RuntimeError(f"could not start local speech: {error}") from error
+        if result.returncode != 0:
+            raise RuntimeError(f"local speech failed with exit code {result.returncode}")
+        mark_heard(brief_id)
 
 
 def command(argv: Optional[Sequence[str]] = None) -> int:

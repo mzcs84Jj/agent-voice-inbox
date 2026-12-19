@@ -86,13 +86,19 @@ def extract_brief(message: str) -> str:
     return ""
 
 
-def speak(text: str, brief_id: Optional[int] = None) -> bool:
+def finish_playback(success: bool, brief_id: Optional[int], mark_on_success: bool) -> bool:
+    if success and brief_id is not None and mark_on_success:
+        mark_heard(brief_id)
+    return success
+
+
+def speak(text: str, brief_id: Optional[int] = None, mark_on_success: bool = False) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
         return False
     if os.environ.get("CLAUDE_VOICE_DRY_RUN") == "1":
         print(text)
-        return True
+        return finish_playback(True, brief_id, mark_on_success)
 
     with playback_lock():
         if MUTED.exists():
@@ -112,8 +118,10 @@ def speak(text: str, brief_id: Optional[int] = None) -> bool:
             if voice and voice.lower() != "system":
                 cmd[1:1] = ["-v", voice]
             if subprocess.run(cmd, input=text, text=True).returncode != 0:
-                return subprocess.run(["say"], input=text, text=True).returncode == 0
-            return True
+                success = subprocess.run(["say"], input=text, text=True).returncode == 0
+            else:
+                success = True
+            return finish_playback(success, brief_id, mark_on_success)
         if system == "Windows":
             # Text travels via stdin, never interpolated into the script.
             script = (
@@ -121,10 +129,11 @@ def speak(text: str, brief_id: Optional[int] = None) -> bool:
                 "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                 "$s.Rate = 1; $s.Speak([Console]::In.ReadToEnd())"
             )
-            return subprocess.run(
+            success = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", script],
                 input=text, text=True,
             ).returncode == 0
+            return finish_playback(success, brief_id, mark_on_success)
         # Linux: prefer a local neural voice if Piper is set up.
         piper_model = os.environ.get("CLAUDE_VOICE_PIPER_MODEL")
         if piper_model and shutil.which("piper") and shutil.which("aplay"):
@@ -137,11 +146,13 @@ def speak(text: str, brief_id: Optional[int] = None) -> bool:
                 stdin=piper.stdout,
             )
             piper.communicate(text)
-            return result.returncode == 0
+            return finish_playback(result.returncode == 0, brief_id, mark_on_success)
         if shutil.which("espeak-ng"):
-            return subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True).returncode == 0
+            success = subprocess.run(["espeak-ng", "-v", "en" if EN else "pt-br", "-s", "165"], input=text, text=True).returncode == 0
+            return finish_playback(success, brief_id, mark_on_success)
         if shutil.which("spd-say"):
-            return subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text]).returncode == 0
+            success = subprocess.run(["spd-say", "-l", "en" if EN else "pt-BR", text]).returncode == 0
+            return finish_playback(success, brief_id, mark_on_success)
         print("No local TTS found (piper, espeak-ng or spd-say).", file=sys.stderr)
         return False
 
@@ -247,10 +258,8 @@ def main(argv) -> int:
         idx = argv.index("--speak")
         text = argv[idx + 1] if idx + 1 < len(argv) else ""
         brief_id = optional_brief_id(argv)
-        if speak(text, brief_id=brief_id):
+        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
             LAST_BRIEF.write_text(text, encoding="utf-8")
-            if brief_id is not None:
-                mark_heard(brief_id)
     elif "--test" in argv:
         idx = argv.index("--test")
         speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))

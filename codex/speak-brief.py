@@ -46,13 +46,19 @@ def extract_brief(message: str) -> str:
     return extract_audio_brief(message)
 
 
-def speak(text: str, brief_id: Optional[int] = None) -> bool:
+def finish_playback(success: bool, brief_id: Optional[int], mark_on_success: bool) -> bool:
+    if success and brief_id is not None and mark_on_success:
+        mark_heard(brief_id)
+    return success
+
+
+def speak(text: str, brief_id: Optional[int] = None, mark_on_success: bool = False) -> bool:
     text = clean(text)
     if not text or MUTED.exists():
         return False
     if os.environ.get("VOICE_BRIEF_DRY_RUN") == "1":
         print(text, file=sys.stderr)
-        return True
+        return finish_playback(True, brief_id, mark_on_success)
     if platform.system() == "Darwin":
         with playback_lock():
             if MUTED.exists():
@@ -61,9 +67,10 @@ def speak(text: str, brief_id: Optional[int] = None) -> bool:
                 return False
             rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
             try:
-                return subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+                success = subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
             except OSError:
-                return False
+                success = False
+            return finish_playback(success, brief_id, mark_on_success)
     return False
 
 
@@ -184,11 +191,9 @@ def main(argv: list[str]) -> int:
         index = argv.index("--speak")
         text = argv[index + 1] if index + 1 < len(argv) else ""
         brief_id = optional_brief_id(argv)
-        if speak(text, brief_id=brief_id):
+        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
             if "--remember" in argv:
                 LAST_BRIEF.write_text(text, encoding="utf-8")
-            if brief_id is not None:
-                mark_heard(brief_id)
     elif "--mute" in argv:
         MUTED.touch()
         print(message(LOCALE, "voice_off"))

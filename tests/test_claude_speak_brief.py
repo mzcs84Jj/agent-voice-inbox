@@ -88,7 +88,7 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
         speak.assert_called_once_with("Brief atual.", brief_id=17)
         mark_heard.assert_not_called()
 
-    def test_playback_worker_marks_heard_only_after_success(self):
+    def test_playback_worker_delegates_heard_state_to_speech(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             with patch.object(voice_brief, "STATE_DIR", state), patch.object(
@@ -105,7 +105,19 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 voice_brief, "mark_heard"
             ) as mark_heard:
                 voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
-            mark_heard.assert_called_once_with(17)
+            mark_heard.assert_not_called()
+
+    def test_successful_speech_marks_pending_brief_inside_playback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"CLAUDE_VOICE_DRY_RUN": "0"}, clear=False), patch.object(
+                voice_brief, "MUTED", Path(directory) / "muted"
+            ), patch.object(voice_brief.platform, "system", return_value="Darwin"), patch.object(
+                voice_brief, "playback_lock", return_value=nullcontext()
+            ), patch.object(voice_brief, "pending_brief_body", return_value="Brief atual."), patch.object(
+                voice_brief.subprocess, "run", return_value=type("Result", (), {"returncode": 0})()
+            ), patch.object(voice_brief, "mark_heard") as mark_heard:
+                self.assertTrue(voice_brief.speak("Brief atual.", brief_id=17, mark_on_success=True))
+        mark_heard.assert_called_once_with(17)
 
     def test_speech_uses_the_shared_playback_lock(self):
         with tempfile.TemporaryDirectory() as directory:

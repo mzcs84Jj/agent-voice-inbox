@@ -28,7 +28,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
 from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
-from voice_brief.playback import playback_lock
+from voice_brief.playback import playback_lock, run_active_process
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
 LAST_BRIEF = STATE_DIR / "last-brief.txt"
@@ -67,7 +67,7 @@ def speak(text: str, brief_id: Optional[int] = None, mark_on_success: bool = Fal
                 return False
             rate = os.environ.get("VOICE_BRIEF_RATE", os.environ.get("CLAUDE_VOICE_RATE", "190"))
             try:
-                success = subprocess.run(["say", "-r", rate], input=text, text=True).returncode == 0
+                success = run_active_process(["say", "-r", rate], text) == 0
             except OSError:
                 success = False
             return finish_playback(success, brief_id, mark_on_success)

@@ -30,6 +30,11 @@ struct InboxProject: Codable, Identifiable {
     var name: String { URL(fileURLWithPath: path).lastPathComponent }
 }
 
+struct PlaybackStatus: Codable {
+    let pid: Int
+    let paused: Bool
+}
+
 private enum InboxTab: Hashable {
     case inbox
     case history
@@ -39,11 +44,14 @@ private enum InboxTab: Hashable {
 final class InboxStore: ObservableObject {
     @Published private(set) var briefs: [InboxBrief] = []
     @Published private(set) var projects: [InboxProject] = []
+    @Published private(set) var playback: PlaybackStatus?
     @Published private(set) var errorMessage: String?
 
     private let runtimeScript: String
     private let changeTokenPath: String
+    private let playbackTokenPath: String
     private var inboxWatcher: DispatchSourceFileSystemObject?
+    private var playbackWatcher: DispatchSourceFileSystemObject?
     private var pendingRefresh: DispatchWorkItem?
 
     init() {
@@ -52,11 +60,14 @@ final class InboxStore: ObservableObject {
             .map { "\($0)/agent-voice-inbox.py" }
             ?? "\(home)/.agent-voice-inbox/agent-voice-inbox.py"
         changeTokenPath = "\(home)/.agent-voice-inbox/inbox.changed"
+        playbackTokenPath = "\(home)/.agent-voice-inbox/playback.changed"
         watchInboxChanges()
+        watchPlaybackChanges()
     }
 
     deinit {
         inboxWatcher?.cancel()
+        playbackWatcher?.cancel()
     }
 
     func refresh() {
@@ -66,9 +77,12 @@ final class InboxStore: ObservableObject {
                 let decoded = try JSONDecoder().decode([InboxBrief].self, from: data)
                 let projectsData = try Self.run(runtimeScript, ["inbox", "projects", "--json"])
                 let decodedProjects = try JSONDecoder().decode([InboxProject].self, from: projectsData)
+                let playbackData = try Self.run(runtimeScript, ["inbox", "playback-status", "--json"])
+                let decodedPlayback = try JSONDecoder().decode(PlaybackStatus?.self, from: playbackData)
                 await MainActor.run {
                     self.briefs = decoded
                     self.projects = decodedProjects
+                    self.playback = decodedPlayback
                     self.errorMessage = nil
                 }
             } catch {
@@ -83,6 +97,10 @@ final class InboxStore: ObservableObject {
 
     func discard(_ brief: InboxBrief) {
         runAction(["inbox", "discard", "--id", String(brief.id)])
+    }
+
+    func controlPlayback(_ action: String) {
+        runAction(["inbox", "playback", action])
     }
 
     func setMode(project: String, mode: String) {
@@ -102,9 +120,28 @@ final class InboxStore: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a project that already has Agent Voice Inbox enabled."
+        panel.message = "Select a project to enable Agent Voice Inbox."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        runAction(["inbox", "add-project", "--project", url.path])
+        let alert = NSAlert()
+        alert.messageText = "Enable Agent Voice Inbox"
+        alert.informativeText = "Choose which coding agents should receive a voice brief in this project."
+        alert.addButton(withTitle: "Claude + Codex")
+        alert.addButton(withTitle: "Claude")
+        alert.addButton(withTitle: "Codex")
+        alert.addButton(withTitle: "Cancel")
+        let language = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26), pullsDown: false)
+        language.addItems(withTitles: ["Portuguese (Brazil)", "English"])
+        alert.accessoryView = language
+        let response = alert.runModal()
+        let agent: String
+        switch response {
+        case .alertFirstButtonReturn: agent = "all"
+        case .alertSecondButtonReturn: agent = "claude"
+        case .alertThirdButtonReturn: agent = "codex"
+        default: return
+        }
+        let locale = language.indexOfSelectedItem == 1 ? "en" : "pt-BR"
+        runAction(["enable", "--agent", agent, "--language", locale, "--path", url.path])
     }
 
     func mode(for project: String) -> String {
@@ -123,13 +160,24 @@ final class InboxStore: ObservableObject {
     }
 
     private func watchInboxChanges() {
-        let tokenURL = URL(fileURLWithPath: changeTokenPath)
+        watchChangeToken(changeTokenPath, assign: { self.inboxWatcher = $0 })
+    }
+
+    private func watchPlaybackChanges() {
+        watchChangeToken(playbackTokenPath, assign: { self.playbackWatcher = $0 })
+    }
+
+    private func watchChangeToken(
+        _ path: String,
+        assign: @escaping (DispatchSourceFileSystemObject?) -> Void
+    ) {
+        let tokenURL = URL(fileURLWithPath: path)
         try? FileManager.default.createDirectory(at: tokenURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: changeTokenPath) {
-            FileManager.default.createFile(atPath: changeTokenPath, contents: Data())
+        if !FileManager.default.fileExists(atPath: path) {
+            FileManager.default.createFile(atPath: path, contents: Data())
         }
 
-        let fileDescriptor = open(changeTokenPath, O_EVTONLY)
+        let fileDescriptor = open(path, O_EVTONLY)
         guard fileDescriptor >= 0 else { return }
         let watcher = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fileDescriptor,
@@ -141,13 +189,14 @@ final class InboxStore: ObservableObject {
             let events = watcher.data
             if events.contains(.rename) || events.contains(.delete) || events.contains(.revoke) {
                 watcher.cancel()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.watchInboxChanges() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    self.watchChangeToken(path, assign: assign)
+                }
             }
             self.scheduleRefresh()
         }
         watcher.setCancelHandler { close(fileDescriptor) }
-        inboxWatcher?.cancel()
-        inboxWatcher = watcher
+        assign(watcher)
         watcher.resume()
     }
 
@@ -251,6 +300,21 @@ struct InboxView: View {
                 Button("Refresh") { store.refresh() }
             }
 
+            if let playback = store.playback {
+                HStack(spacing: 8) {
+                    Label(playback.paused ? "Audio paused" : "Audio playing", systemImage: playback.paused ? "pause.circle.fill" : "speaker.wave.2.circle.fill")
+                        .foregroundStyle(playback.paused ? .orange : .blue)
+                    Spacer()
+                    Button(playback.paused ? "Resume" : "Pause") {
+                        store.controlPlayback(playback.paused ? "resume" : "pause")
+                    }
+                    Button("Stop", role: .destructive) { store.controlPlayback("stop") }
+                }
+                .font(.caption)
+                .padding(8)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            }
+
             if let error = store.errorMessage {
                 Text(error).foregroundStyle(.red).font(.caption)
             }
@@ -298,7 +362,7 @@ private struct ProjectsView: View {
             HStack {
                 Text("Projects").font(.headline)
                 Spacer()
-                Button("Add project…") { store.addProject() }
+                Button("Enable project…") { store.addProject() }
                 Button("Refresh") { store.refresh() }
             }
 
@@ -306,7 +370,7 @@ private struct ProjectsView: View {
                 ContentUnavailableView(
                     "No configured projects",
                     systemImage: "folder",
-                    description: Text("Add a project that already has Agent Voice Inbox enabled.")
+                    description: Text("Enable a project to create its Claude and/or Codex instruction block.")
                 )
             } else {
                 List(store.projects) { project in

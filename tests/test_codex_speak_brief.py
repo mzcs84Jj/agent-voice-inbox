@@ -180,7 +180,7 @@ Pergunta.
             ), patch.object(voice_brief.platform, "system", return_value="Darwin"), patch.object(
                 voice_brief, "playback_lock", return_value=nullcontext()
             ), patch.object(voice_brief, "pending_brief_body", return_value="Brief atual."), patch.object(
-                voice_brief.subprocess, "run", return_value=type("Result", (), {"returncode": 0})()
+                voice_brief, "run_active_process", return_value=0
             ), patch.object(voice_brief, "mark_heard") as mark_heard:
                 self.assertTrue(voice_brief.speak("Brief atual.", brief_id=17, mark_on_success=True))
         mark_heard.assert_called_once_with(17)
@@ -190,7 +190,7 @@ Pergunta.
             with patch.object(voice_brief, "MUTED", Path(directory) / "muted"), patch.object(
                 voice_brief.platform, "system", return_value="Darwin"
             ), patch.object(voice_brief, "playback_lock", return_value=nullcontext()) as lock, patch.object(
-                voice_brief.subprocess, "run", return_value=type("Result", (), {"returncode": 0})()
+                voice_brief, "run_active_process", return_value=0
             ):
                 self.assertTrue(voice_brief.speak("Brief atual."))
         lock.assert_called_once_with()
@@ -202,7 +202,7 @@ Pergunta.
             ), patch.object(voice_brief.platform, "system", return_value="Darwin"), patch.object(
                 voice_brief, "playback_lock", return_value=nullcontext()
             ), patch.object(voice_brief, "pending_brief_body", return_value=None), patch.object(
-                voice_brief.subprocess, "run"
+                voice_brief, "run_active_process"
             ) as say:
                 self.assertFalse(voice_brief.speak("Brief atual.", brief_id=17))
         say.assert_not_called()

@@ -74,6 +74,11 @@ and commit it only when that is appropriate for the repository.
 Open a new Claude Code or Codex session after enabling a project, so it loads
 the new instructions.
 
+You can do this from the macOS app too: open **Projects**, choose **Enable
+project**, select the folder, then select Claude, Codex, or both and the brief
+language. The app adds only its own marked block to the selected `CLAUDE.md`
+and/or `AGENTS.md`.
+
 Check or remove activation:
 
 ```bash
@@ -115,6 +120,10 @@ Playback is serialized across Claude, Codex, and manual Play. If a brief arrives
 while another audio is speaking, its local worker waits and starts only after the
 current audio finishes. A brief moves to History only when its own playback
 succeeds.
+
+While audio is playing, the app shows **Pause**, **Resume**, and **Stop**.
+Stop ends the current audio without marking its brief heard, so it remains in
+Inbox. It does not discard other briefs.
 
 ## Inbox app (macOS)
 

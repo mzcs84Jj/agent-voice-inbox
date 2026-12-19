@@ -116,7 +116,7 @@ class InboxTests(unittest.TestCase):
             with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
                 brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
-                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=1)
+                    inbox, "run_active_process", return_value=1
                 ):
                     with self.assertRaisesRegex(RuntimeError, "exit code 1"):
                         inbox.play(brief_id)
@@ -131,7 +131,7 @@ class InboxTests(unittest.TestCase):
                 brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
                 output = io.StringIO()
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
-                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=1)
+                    inbox, "run_active_process", return_value=1
                 ), redirect_stderr(output):
                     self.assertEqual(inbox.command(["play", "--id", str(brief_id)]), 1)
                 self.assertIn("Agent Voice Inbox: local speech failed with exit code 1", output.getvalue())
@@ -172,7 +172,7 @@ class InboxTests(unittest.TestCase):
             with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False):
                 brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
-                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                    inbox, "run_active_process", return_value=0
                 ), patch.object(inbox, "playback_lock", return_value=nullcontext()) as lock:
                     inbox.play(brief_id)
                 lock.assert_called_once_with()
@@ -185,7 +185,7 @@ class InboxTests(unittest.TestCase):
                 brief_id, _, _ = inbox.record("codex", str(root), "First brief.")
                 inbox.mark_heard(brief_id)
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
-                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                    inbox, "run_active_process", return_value=0
                 ) as say:
                     inbox.play(brief_id)
                 say.assert_called_once()
@@ -230,7 +230,7 @@ class InboxTests(unittest.TestCase):
 
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
                     inbox, "brief_was_heard", side_effect=synchronized_state
-                ), patch.object(inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as say:
+                ), patch.object(inbox, "run_active_process", return_value=0) as say:
                     first = threading.Thread(target=queued_play)
                     second = threading.Thread(target=queued_play)
                     first.start()
@@ -270,7 +270,7 @@ class InboxTests(unittest.TestCase):
                         errors.append(str(error))
 
                 with patch.object(inbox.os, "uname", return_value=SimpleNamespace(sysname="Darwin")), patch.object(
-                    inbox.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                    inbox, "run_active_process", return_value=0
                 ) as say:
                     waiting_play = threading.Thread(target=queued_play)
                     waiting_play.start()

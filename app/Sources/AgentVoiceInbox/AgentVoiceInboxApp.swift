@@ -36,6 +36,26 @@ struct PlaybackStatus {
 }
 
 @MainActor
+final class RendererStartupGate {
+    private var activeRequest: UUID?
+
+    func begin() -> UUID {
+        let request = UUID()
+        activeRequest = request
+        return request
+    }
+
+    func canLaunch(_ request: UUID) -> Bool {
+        activeRequest == request
+    }
+
+    func cancel(_ request: UUID?) {
+        guard activeRequest == request else { return }
+        activeRequest = nil
+    }
+}
+
+@MainActor
 final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var briefID: Int?
@@ -45,6 +65,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
     private var audioURL: URL?
     private var renderer: Process?
     private var requestID: UUID?
+    private let startupGate = RendererStartupGate()
 
     var isSpeaking: Bool { preparing || player?.isPlaying == true || paused }
     var isPaused: Bool { paused }
@@ -55,7 +76,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
 
     func speak(_ brief: InboxBrief, completion: @escaping (Int, Bool) -> Void) {
         guard !isSpeaking else { return }
-        let request = UUID()
+        let request = startupGate.begin()
         requestID = request
         briefID = brief.id
         self.completion = completion
@@ -63,21 +84,34 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("agent-voice-\(UUID().uuidString).aiff")
         audioURL = output
         let text = brief.body
-        let process = Process()
-        renderer = process
+        let rate = ProcessInfo.processInfo.environment["VOICE_BRIEF_RATE"] ?? "190"
         Task.detached {
+            let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             // With no explicit voice, `say` uses the user's system speech voice,
             // including the natural Siri voice selected in macOS settings.
-            process.arguments = ["-r", "190", "-o", output.path, text]
-            do {
-                try process.run()
-                process.waitUntilExit()
-                let succeeded = process.terminationStatus == 0
-                await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }
-            } catch {
-                await MainActor.run { self.startPlayer(at: output, succeeded: false, request: request) }
+            process.arguments = ["-r", rate, "-o", output.path, text]
+            let launched = await MainActor.run { () -> Bool in
+                // This check and Process.run() are serialized with stop().
+                // A Stop that wins first clears the gate, so this process is
+                // never launched. If launch wins, renderer is assigned only
+                // after the process is running and is safe to terminate.
+                guard self.requestID == request,
+                      self.preparing,
+                      self.startupGate.canLaunch(request) else { return false }
+                do {
+                    try process.run()
+                    self.renderer = process
+                    return true
+                } catch {
+                    self.startPlayer(at: output, succeeded: false, request: request)
+                    return false
+                }
             }
+            guard launched else { return }
+            process.waitUntilExit()
+            let succeeded = process.terminationStatus == 0
+            await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }
         }
     }
 
@@ -95,6 +129,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
     }
     func stop() -> Bool {
         guard isSpeaking else { return false }
+        startupGate.cancel(requestID)
         renderer?.terminate()
         renderer = nil
         paused = false
@@ -124,6 +159,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
 
     private func finish(_ completed: Bool) {
         guard let id = briefID else { return }
+        let finishedRequest = requestID
         paused = false
         preparing = false
         player = nil
@@ -131,6 +167,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
         audioURL = nil
         briefID = nil
         requestID = nil
+        startupGate.cancel(finishedRequest)
         let callback = completion
         completion = nil
         callback?(id, completed)

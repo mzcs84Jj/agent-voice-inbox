@@ -99,8 +99,8 @@ idioma do brief. `VOICE_BRIEF_LOCALE` controla o idioma dos avisos do sistema.
 
 ## Voz natural do macOS
 
-Por padrão, os hooks chamam `say` sem definir uma voz para usar a voz do
-sistema. Escolha uma voz Siri natural em **System Settings → Accessibility →
+O app da Inbox chama `say` sem definir uma voz para usar a voz do sistema.
+Escolha uma voz Siri natural em **System Settings → Accessibility →
 Spoken Content → System Voice**. As vozes Siri funcionam pelo sistema, não por
 uma seleção explícita com `-v`.
 
@@ -119,10 +119,11 @@ guarda os últimos 30 dias e até 100 briefs por projeto. O indicador de não
 ouvidos atualiza por uma notificação local do sistema de arquivos; ele não
 consulta o banco em intervalos fixos.
 
-A reprodução é serializada entre Claude, Codex e o Play manual. O app gera um
-arquivo temporário local com a voz do sistema macOS e usa o player nativo para
-os controles de reprodução. O arquivo é apagado quando a fala termina. Um brief
-só vai para o Histórico quando a própria reprodução for concluída com sucesso.
+O app macOS é o único responsável pela reprodução de Claude, Codex e Play
+manual. Ele gera um arquivo temporário local com a voz do sistema macOS e usa o
+player nativo para os controles de reprodução. O arquivo é apagado quando a fala
+termina. Um brief só vai para o Histórico quando a própria reprodução for
+concluída com sucesso.
 
 Enquanto um áudio estiver tocando, o app mostra **Pause**, **Resume** e
 **Stop**. Stop interrompe o áudio atual sem marcá-lo como ouvido; por isso, o

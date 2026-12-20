@@ -4,9 +4,7 @@
 
 Modes:
   --hook            Read a Claude Code Stop/Notification hook JSON from stdin.
-  --repeat          Speak the last brief again.
   --mute/--unmute   Toggle speaking (useful in meetings).
-  --test "text"     Speak arbitrary text, to check the local voice.
 
 Set CLAUDE_VOICE_DRY_RUN=1 to print instead of speaking.
 Nothing here makes a network call. The only state kept is the last brief
@@ -252,18 +250,9 @@ def main(argv) -> int:
     elif "--unmute" in argv:
         MUTED.unlink(missing_ok=True)
         print(message(LOCALE, "voice_on"))
-    elif "--repeat" in argv:
-        if LAST_BRIEF.exists():
-            speak(LAST_BRIEF.read_text(encoding="utf-8"))
-    elif "--speak" in argv:
-        idx = argv.index("--speak")
-        text = argv[idx + 1] if idx + 1 < len(argv) else ""
-        brief_id = optional_brief_id(argv)
-        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
-            LAST_BRIEF.write_text(text, encoding="utf-8")
-    elif "--test" in argv:
-        idx = argv.index("--test")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))
+    elif any(flag in argv for flag in ("--repeat", "--speak", "--test")):
+        print("Agent Voice Inbox: playback is handled by the macOS app.", file=sys.stderr)
+        return 1
     else:
         print(__doc__)
     return 0

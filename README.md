@@ -98,8 +98,8 @@ brief language. `VOICE_BRIEF_LOCALE` controls the language of system notices.
 
 ## Natural macOS voice
 
-The hooks call `say` without a voice name by default so they use the macOS
-system voice. Choose a natural Siri voice in **System Settings → Accessibility
+The inbox app renders audio with `say` without a voice name, so it uses the
+macOS system voice. Choose a natural Siri voice in **System Settings → Accessibility
 → Spoken Content → System Voice**. Siri voices are available to `say` through
 the system voice, rather than as an explicit `-v` selection.
 
@@ -117,10 +117,10 @@ and up to 100 briefs per project. The unread indicator updates from a local
 filesystem notification when the inbox changes; it does not poll the database
 on a timer.
 
-Playback is serialized across Claude, Codex, and manual Play. The app renders a
-temporary local audio file using the configured macOS system voice, then uses
-the native player for playback controls. The file is deleted when playback ends.
-A brief moves to History only when its own playback succeeds.
+The macOS app is the single playback owner for Claude, Codex, and manual Play.
+It renders a temporary local audio file using the configured macOS system voice,
+then uses the native player for playback controls. The file is deleted when
+playback ends. A brief moves to History only when its own playback succeeds.
 
 While audio is playing, the app shows **Pause**, **Resume**, and **Stop**.
 Stop ends the current audio without marking its brief heard, so it remains in

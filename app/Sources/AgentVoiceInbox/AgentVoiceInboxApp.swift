@@ -35,6 +35,28 @@ struct PlaybackStatus {
     let paused: Bool
 }
 
+enum ProviderMuteState {
+    static func allowsPlayback(
+        provider: String,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        !isMuted(provider: provider, home: home)
+    }
+
+    static func isMuted(
+        provider: String,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        let relativePath: String
+        switch provider.lowercased() {
+        case "claude": relativePath = ".claude/voice-brief/muted"
+        case "codex": relativePath = ".codex/voice-brief/muted"
+        default: return false
+        }
+        return FileManager.default.fileExists(atPath: home.appendingPathComponent(relativePath).path)
+    }
+}
+
 @MainActor
 final class RendererStartupGate {
     private var activeRequest: UUID?
@@ -227,6 +249,7 @@ final class InboxStore: ObservableObject {
     }
 
     func play(_ brief: InboxBrief) {
+        guard playbackIsAllowed(for: brief, reportMute: true) else { return }
         suppressedAutomaticBriefIDs.remove(brief.id)
         startSpeech(brief)
     }
@@ -320,9 +343,22 @@ final class InboxStore: ObservableObject {
 
     private func startNextAutomaticBrief() {
         guard !nativeSpeech.isSpeaking else { return }
-        if let brief = briefs.filter({ $0.isUnread && $0.delivery_mode == "speak" && !suppressedAutomaticBriefIDs.contains($0.id) }).last {
+        if let brief = briefs.filter({
+            $0.isUnread
+                && $0.delivery_mode == "speak"
+                && !suppressedAutomaticBriefIDs.contains($0.id)
+                && playbackIsAllowed(for: $0, reportMute: false)
+        }).last {
             startSpeech(brief)
         }
+    }
+
+    private func playbackIsAllowed(for brief: InboxBrief, reportMute: Bool) -> Bool {
+        guard ProviderMuteState.allowsPlayback(provider: brief.provider) else { return true }
+        if reportMute {
+            errorMessage = "\(brief.provider.capitalized) playback is muted. Unmute it before playing this brief."
+        }
+        return false
     }
 
     private func watchInboxChanges() {

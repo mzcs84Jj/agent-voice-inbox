@@ -126,6 +126,10 @@ While audio is playing, the app shows **Pause**, **Resume**, and **Stop**.
 Stop ends the current audio without marking its brief heard, so it remains in
 Inbox. It does not discard other briefs.
 
+Existing Claude and Codex mute flags are still honored by the app. A muted
+provider does not start automatic or manual playback until it is unmuted with
+that provider's existing `--unmute` command.
+
 ## Inbox app (macOS)
 
 The app runs from the menu bar and is installed at

@@ -77,7 +77,7 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
             voice_brief, "speak_detached", return_value=False
         ) as speak, patch.object(voice_brief, "mark_heard") as mark_heard:
             voice_brief.deliver("/project", "Brief atual.")
-        speak.assert_called_once_with("Brief atual.", brief_id=17)
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_delivery_leaves_heard_state_to_the_playback_worker(self):
@@ -85,7 +85,7 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
             voice_brief, "speak_detached"
         ) as speak, patch.object(voice_brief, "mark_heard") as mark_heard:
             voice_brief.deliver("/project", "Brief atual.")
-        speak.assert_called_once_with("Brief atual.", brief_id=17)
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_playback_worker_delegates_heard_state_to_speech(self):

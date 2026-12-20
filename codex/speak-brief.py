@@ -138,14 +138,7 @@ def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
     except (OSError, ValueError):
         speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False)
         return
-    if mode == "speak":
-        speak_detached(
-            text,
-            remember=kind == "brief",
-            dedupe_key=dedupe_key,
-            deduplicate=False,
-            brief_id=brief_id,
-        )
+    # The macOS inbox app owns native playback for projects in Speak mode.
 
 
 def handle_hook() -> None:

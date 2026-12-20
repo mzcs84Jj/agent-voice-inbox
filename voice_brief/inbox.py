@@ -296,6 +296,8 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
     all_mode_parser.add_argument("--mode", required=True, choices=DELIVERY_MODES)
     play_parser = subparsers.add_parser("play")
     play_parser.add_argument("--id", required=True, type=int)
+    heard_parser = subparsers.add_parser("mark-heard")
+    heard_parser.add_argument("--id", required=True, type=int)
     discard_parser = subparsers.add_parser("discard")
     discard_parser.add_argument("--id", required=True, type=int)
     subparsers.add_parser("playback-status").add_argument("--json", action="store_true")
@@ -329,6 +331,8 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
         except (RuntimeError, ValueError) as error:
             print(f"Agent Voice Inbox: {error}", file=sys.stderr)
             return 1
+    elif args.action == "mark-heard":
+        mark_heard(args.id)
     elif args.action == "discard":
         discard(args.id)
     elif args.action == "playback-status":

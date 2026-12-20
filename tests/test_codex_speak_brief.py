@@ -133,9 +133,7 @@ Pergunta.
             voice_brief, "mark_heard"
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
-        speak.assert_called_once_with(
-            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False, brief_id=17
-        )
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_delivery_leaves_heard_state_to_the_playback_worker(self):
@@ -145,13 +143,7 @@ Pergunta.
             voice_brief, "mark_heard"
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
-        speak.assert_called_once_with(
-            "Brief atual.",
-            remember=True,
-            dedupe_key="Stop:turn-1",
-            deduplicate=False,
-            brief_id=17,
-        )
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_playback_worker_delegates_heard_state_to_speech(self):

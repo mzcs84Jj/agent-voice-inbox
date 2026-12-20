@@ -107,7 +107,8 @@ the system voice, rather than as an explicit `-v` selection.
 
 Every brief is recorded locally. New projects default to **Inbox**, which saves
 without immediate playback. In **Projects**, choose **Speak** for a project
-when you want playback as soon as the brief arrives.
+when you want playback as soon as the brief arrives. Speak mode is handled by
+the menu-bar app, so keep it running when you want automatic playback.
 
 The app separates unread briefs in **Inbox** from played briefs in **History**.
 Use **Play** to listen and move an item to History, **Show more** to expand a
@@ -116,10 +117,10 @@ and up to 100 briefs per project. The unread indicator updates from a local
 filesystem notification when the inbox changes; it does not poll the database
 on a timer.
 
-Playback is serialized across Claude, Codex, and manual Play. If a brief arrives
-while another audio is speaking, its local worker waits and starts only after the
-current audio finishes. A brief moves to History only when its own playback
-succeeds.
+Playback is serialized across Claude, Codex, and manual Play. The app renders a
+temporary local audio file using the configured macOS system voice, then uses
+the native player for playback controls. The file is deleted when playback ends.
+A brief moves to History only when its own playback succeeds.
 
 While audio is playing, the app shows **Pause**, **Resume**, and **Stop**.
 Stop ends the current audio without marking its brief heard, so it remains in

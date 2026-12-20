@@ -33,6 +33,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
 from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.mute import remember_mute_path, set_muted
 from voice_brief.playback import playback_lock, run_active_process
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -243,12 +244,13 @@ def optional_brief_id(argv) -> Optional[int]:
 def main(argv) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if "--hook" in argv:
+        remember_mute_path("claude", MUTED)
         return hook()
     if "--mute" in argv:
-        MUTED.touch()
+        set_muted("claude", MUTED, True)
         print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
-        MUTED.unlink(missing_ok=True)
+        set_muted("claude", MUTED, False)
         print(message(LOCALE, "voice_on"))
     elif any(flag in argv for flag in ("--repeat", "--speak", "--test")):
         print("Agent Voice Inbox: playback is handled by the macOS app.", file=sys.stderr)

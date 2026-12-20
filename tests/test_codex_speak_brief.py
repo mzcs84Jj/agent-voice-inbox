@@ -105,7 +105,9 @@ Pergunta.
             voice_brief.DELIVERY_LOCK = state / "delivery.lock"
             for command in (["--repeat"], ["--speak", "Brief atual."], ["--test", "Teste."]):
                 output = io.StringIO()
-                with patch.object(sys, "stderr", output), patch.object(voice_brief, "speak") as speak:
+                with patch.object(sys, "stderr", output), patch.object(voice_brief, "speak") as speak, patch.object(
+                    voice_brief, "remember_mute_path"
+                ):
                     self.assertEqual(voice_brief.main(command), 1)
                 self.assertIn("playback is handled by the macOS app", output.getvalue())
                 speak.assert_not_called()

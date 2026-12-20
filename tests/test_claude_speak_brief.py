@@ -95,7 +95,9 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
                 output = io.StringIO()
                 with patch.object(voice_brief, "STATE_DIR", state), patch.object(
                     sys, "stderr", output
-                ), patch.object(voice_brief, "speak") as speak:
+                ), patch.object(voice_brief, "speak") as speak, patch.object(
+                    voice_brief, "remember_mute_path"
+                ):
                     self.assertEqual(voice_brief.main(command), 1)
                 self.assertIn("playback is handled by the macOS app", output.getvalue())
                 speak.assert_not_called()

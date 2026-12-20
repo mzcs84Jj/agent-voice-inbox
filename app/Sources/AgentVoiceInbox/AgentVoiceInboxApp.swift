@@ -47,13 +47,27 @@ enum ProviderMuteState {
         provider: String,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> Bool {
+        guard let fallbackPath = defaultMutePath(provider: provider, home: home) else { return false }
+        let configuredPath = configuredMutePath(provider: provider, home: home)
+        let mutePath = configuredPath.map { URL(fileURLWithPath: $0) } ?? fallbackPath
+        return FileManager.default.fileExists(atPath: mutePath.path)
+    }
+
+    private static func defaultMutePath(provider: String, home: URL) -> URL? {
         let relativePath: String
         switch provider.lowercased() {
         case "claude": relativePath = ".claude/voice-brief/muted"
         case "codex": relativePath = ".codex/voice-brief/muted"
-        default: return false
+        default: return nil
         }
-        return FileManager.default.fileExists(atPath: home.appendingPathComponent(relativePath).path)
+        return home.appendingPathComponent(relativePath)
+    }
+
+    private static func configuredMutePath(provider: String, home: URL) -> String? {
+        let stateURL = home.appendingPathComponent(".agent-voice-inbox/provider-mute-paths/\(provider.lowercased())")
+        guard let path = try? String(contentsOf: stateURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return nil }
+        return path
     }
 }
 

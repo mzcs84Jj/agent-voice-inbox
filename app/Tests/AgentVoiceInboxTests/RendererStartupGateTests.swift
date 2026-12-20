@@ -44,7 +44,7 @@ import Foundation
     #expect(!ProviderMuteState.isMuted(provider: "claude", home: home))
 }
 
-@Test func configuredCodexMutePathIsUsedAcrossLaunchEnvironments() throws {
+@Test func anyConfiguredCodexMutePathIsUsedAcrossLaunchEnvironments() throws {
     let home = try temporaryHome()
     defer { try? FileManager.default.removeItem(at: home) }
     let customMutePath = home.appendingPathComponent("custom-codex-state/muted")
@@ -55,7 +55,8 @@ import Foundation
     FileManager.default.createFile(atPath: customMutePath.path, contents: Data())
     let statePath = home.appendingPathComponent(".agent-voice-inbox/provider-mute-paths/codex")
     try FileManager.default.createDirectory(at: statePath.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try (customMutePath.path + "\n").write(to: statePath, atomically: true, encoding: .utf8)
+    try JSONEncoder().encode([customMutePath.path, home.appendingPathComponent("default-codex-state/muted").path])
+        .write(to: statePath)
 
     #expect(!ProviderMuteState.allowsPlayback(provider: "codex", home: home))
 

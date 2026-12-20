@@ -48,9 +48,9 @@ enum ProviderMuteState {
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> Bool {
         guard let fallbackPath = defaultMutePath(provider: provider, home: home) else { return false }
-        let configuredPath = configuredMutePath(provider: provider, home: home)
-        let mutePath = configuredPath.map { URL(fileURLWithPath: $0) } ?? fallbackPath
-        return FileManager.default.fileExists(atPath: mutePath.path)
+        let configuredPaths = configuredMutePaths(provider: provider, home: home)
+        return FileManager.default.fileExists(atPath: fallbackPath.path)
+            || configuredPaths.contains { FileManager.default.fileExists(atPath: $0) }
     }
 
     private static func defaultMutePath(provider: String, home: URL) -> URL? {
@@ -63,11 +63,14 @@ enum ProviderMuteState {
         return home.appendingPathComponent(relativePath)
     }
 
-    private static func configuredMutePath(provider: String, home: URL) -> String? {
+    private static func configuredMutePaths(provider: String, home: URL) -> [String] {
         let stateURL = home.appendingPathComponent(".agent-voice-inbox/provider-mute-paths/\(provider.lowercased())")
-        guard let path = try? String(contentsOf: stateURL, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return nil }
-        return path
+        guard let contents = try? String(contentsOf: stateURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !contents.isEmpty else { return [] }
+        if let paths = try? JSONDecoder().decode([String].self, from: Data(contents.utf8)) {
+            return paths
+        }
+        return [contents]
     }
 }
 

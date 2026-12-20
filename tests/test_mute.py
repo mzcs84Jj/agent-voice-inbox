@@ -20,7 +20,22 @@ class MuteStateTests(unittest.TestCase):
 
             self.assertEqual(notifications, [True, False])
             self.assertFalse(muted.exists())
-            self.assertEqual(state.read_text(encoding="utf-8").strip(), str(muted))
+            self.assertEqual(state.read_text(encoding="utf-8").strip(), '["' + str(muted) + '"]')
+
+    def test_default_environment_registration_preserves_a_custom_codex_mute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "provider-mute-paths" / "codex"
+            custom_muted = Path(directory) / "custom-codex-state" / "muted"
+            default_muted = Path(directory) / "default-codex-state" / "muted"
+            with patch.object(mute, "state_file", return_value=state), patch.object(mute, "notify_change"):
+                mute.set_muted("codex", custom_muted, True)
+                mute.remember_mute_path("codex", default_muted)
+
+            self.assertTrue(custom_muted.exists())
+            self.assertEqual(
+                mute._read_mute_paths(state),
+                [str(custom_muted), str(default_muted)],
+            )
 
 
 if __name__ == "__main__":

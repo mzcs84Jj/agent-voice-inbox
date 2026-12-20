@@ -9,6 +9,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
+from voice_brief import mute as mute_state
+
 
 MODULE_PATH = Path(__file__).parents[1] / "codex" / "speak-brief.py"
 SPEC = importlib.util.spec_from_file_location("codex_speak_brief", MODULE_PATH)
@@ -17,6 +19,31 @@ SPEC.loader.exec_module(voice_brief)
 
 
 class CodexVoiceBriefTests(unittest.TestCase):
+    def test_default_environment_hook_preserves_custom_mute_registration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            custom_state = root / "custom-state"
+            default_state = root / "default-state"
+            registry = root / "shared" / "codex"
+            disabled_payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
+            with patch.object(mute_state, "state_file", return_value=registry), patch.object(
+                voice_brief, "STATE_DIR", custom_state
+            ), patch.object(voice_brief, "MUTED", custom_state / "muted"):
+                voice_brief.main(["--mute"])
+
+            with patch.object(mute_state, "state_file", return_value=registry), patch.object(
+                voice_brief, "STATE_DIR", default_state
+            ), patch.object(voice_brief, "MUTED", default_state / "muted"), patch.object(
+                voice_brief, "project_is_enabled", return_value=False
+            ), patch("sys.stdin", io.StringIO(disabled_payload)):
+                voice_brief.main(["--hook"])
+
+            self.assertEqual(
+                mute_state._read_mute_paths(registry),
+                [str(custom_state / "muted"), str(default_state / "muted")],
+            )
+            self.assertTrue((custom_state / "muted").exists())
+
     def test_permission_notification_requires_an_activated_project(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})

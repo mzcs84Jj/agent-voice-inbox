@@ -29,8 +29,6 @@ if [ "${#install_args[@]}" -gt 0 ]; then
 else
   python3 codex/install.py
 fi
-python3 "$hook_script" --test "Olá. O resumo falado do Codex está funcionando."
-
 cat <<'EOF'
 
 Runtime installed. To trust the hooks once, open Terminal and run `codex`.
@@ -55,4 +53,7 @@ Install the local inbox app with:
 
 Use the app to choose Inbox or Speak for each project, replay briefs, and
 manage recent history.
+
+The macOS app is the only playback owner. Open it before using Speak mode;
+its Play control is also the supported way to test the configured system voice.
 EOF

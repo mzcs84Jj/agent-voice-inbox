@@ -84,16 +84,6 @@ settings_path.write_text(
 print("Configured Stop and Notification hooks.")
 PY
 
-if [ "${CLAUDE_VOICE_LANG:-}" = "en" ]; then
-  echo "Testing the voice (you should hear a sentence)..."
-  python3 "$hook_script" --test \
-    "Hello. The Claude Code voice brief is working."
-else
-  echo "Testing the voice (you should hear a sentence)..."
-  python3 "$hook_script" --test \
-    "Olá. O resumo falado do Claude Code está funcionando."
-fi
-
 cat <<'EOF'
 
 Runtime installed. From a Claude project root, enable voice briefs with:
@@ -114,6 +104,9 @@ Install the local inbox app with:
 
 Use the app to choose Inbox or Speak for each project, replay briefs, and
 manage recent history.
+
+The macOS app is the only playback owner. Open it before using Speak mode;
+its Play control is also the supported way to test the configured system voice.
 
 The system voice is used by default. For a natural Siri voice, select one in
 System Settings -> Accessibility -> Spoken Content -> System Voice. Siri voices

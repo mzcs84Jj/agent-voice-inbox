@@ -4,9 +4,7 @@
 
 Modes:
   --hook            Read a Claude Code Stop/Notification hook JSON from stdin.
-  --repeat          Speak the last brief again.
   --mute/--unmute   Toggle speaking (useful in meetings).
-  --test "text"     Speak arbitrary text, to check the local voice.
 
 Set CLAUDE_VOICE_DRY_RUN=1 to print instead of speaking.
 Nothing here makes a network call. The only state kept is the last brief
@@ -35,6 +33,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled, suppresses_audio
 from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.mute import remember_mute_path, set_muted
 from voice_brief.playback import playback_lock, run_active_process
 
 STATE_DIR = Path.home() / ".claude" / "voice-brief"
@@ -186,10 +185,9 @@ def deliver(cwd: str, text: str, kind: str = "brief") -> None:
     try:
         brief_id, mode, _ = record("claude", cwd, text, kind)
     except (OSError, ValueError):
-        speak_detached(text)
         return
-    if mode == "speak":
-        speak_detached(text, brief_id=brief_id)
+    # The macOS inbox app owns native playback for projects in Speak mode.
+    # Keeping hooks to storage only makes Pause, Resume, and Stop reliable.
 
 
 def hook() -> int:
@@ -246,25 +244,17 @@ def optional_brief_id(argv) -> Optional[int]:
 def main(argv) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if "--hook" in argv:
+        remember_mute_path("claude", MUTED)
         return hook()
     if "--mute" in argv:
-        MUTED.touch()
+        set_muted("claude", MUTED, True)
         print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
-        MUTED.unlink(missing_ok=True)
+        set_muted("claude", MUTED, False)
         print(message(LOCALE, "voice_on"))
-    elif "--repeat" in argv:
-        if LAST_BRIEF.exists():
-            speak(LAST_BRIEF.read_text(encoding="utf-8"))
-    elif "--speak" in argv:
-        idx = argv.index("--speak")
-        text = argv[idx + 1] if idx + 1 < len(argv) else ""
-        brief_id = optional_brief_id(argv)
-        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
-            LAST_BRIEF.write_text(text, encoding="utf-8")
-    elif "--test" in argv:
-        idx = argv.index("--test")
-        speak(argv[idx + 1] if idx + 1 < len(argv) else message(LOCALE, "test"))
+    elif any(flag in argv for flag in ("--repeat", "--speak", "--test")):
+        print("Agent Voice Inbox: playback is handled by the macOS app.", file=sys.stderr)
+        return 1
     else:
         print(__doc__)
     return 0

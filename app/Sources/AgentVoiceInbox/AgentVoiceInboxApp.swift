@@ -1,5 +1,6 @@
 import Combine
 import AppKit
+import AVFoundation
 import Darwin
 import Foundation
 import SwiftUI
@@ -30,9 +31,186 @@ struct InboxProject: Codable, Identifiable {
     var name: String { URL(fileURLWithPath: path).lastPathComponent }
 }
 
-struct PlaybackStatus: Codable {
-    let pid: Int
+struct PlaybackStatus {
     let paused: Bool
+}
+
+enum ProviderMuteState {
+    static func allowsPlayback(
+        provider: String,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        !isMuted(provider: provider, home: home)
+    }
+
+    static func isMuted(
+        provider: String,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        guard let fallbackPath = defaultMutePath(provider: provider, home: home) else { return false }
+        let configuredPaths = configuredMutePaths(provider: provider, home: home)
+        return FileManager.default.fileExists(atPath: fallbackPath.path)
+            || configuredPaths.contains { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    private static func defaultMutePath(provider: String, home: URL) -> URL? {
+        let relativePath: String
+        switch provider.lowercased() {
+        case "claude": relativePath = ".claude/voice-brief/muted"
+        case "codex": relativePath = ".codex/voice-brief/muted"
+        default: return nil
+        }
+        return home.appendingPathComponent(relativePath)
+    }
+
+    private static func configuredMutePaths(provider: String, home: URL) -> [String] {
+        let stateURL = home.appendingPathComponent(".agent-voice-inbox/provider-mute-paths/\(provider.lowercased())")
+        guard let contents = try? String(contentsOf: stateURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !contents.isEmpty else { return [] }
+        if let paths = try? JSONDecoder().decode([String].self, from: Data(contents.utf8)) {
+            return paths
+        }
+        return [contents]
+    }
+}
+
+@MainActor
+final class RendererStartupGate {
+    private var activeRequest: UUID?
+
+    func begin() -> UUID {
+        let request = UUID()
+        activeRequest = request
+        return request
+    }
+
+    func canLaunch(_ request: UUID) -> Bool {
+        activeRequest == request
+    }
+
+    func cancel(_ request: UUID?) {
+        guard activeRequest == request else { return }
+        activeRequest = nil
+    }
+}
+
+@MainActor
+final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
+    private var player: AVAudioPlayer?
+    private var briefID: Int?
+    private var completion: ((Int, Bool) -> Void)?
+    private var paused = false
+    private var preparing = false
+    private var audioURL: URL?
+    private var renderer: Process?
+    private var requestID: UUID?
+    private let startupGate = RendererStartupGate()
+
+    var isSpeaking: Bool { preparing || player?.isPlaying == true || paused }
+    var isPaused: Bool { paused }
+
+    override init() {
+        super.init()
+    }
+
+    func speak(_ brief: InboxBrief, completion: @escaping (Int, Bool) -> Void) {
+        guard !isSpeaking else { return }
+        let request = startupGate.begin()
+        requestID = request
+        briefID = brief.id
+        self.completion = completion
+        preparing = true
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("agent-voice-\(UUID().uuidString).aiff")
+        audioURL = output
+        let text = brief.body
+        let rate = ProcessInfo.processInfo.environment["VOICE_BRIEF_RATE"] ?? "190"
+        Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            // With no explicit voice, `say` uses the user's system speech voice,
+            // including the natural Siri voice selected in macOS settings.
+            process.arguments = ["-r", rate, "-o", output.path, text]
+            let launched = await MainActor.run { () -> Bool in
+                // This check and Process.run() are serialized with stop().
+                // A Stop that wins first clears the gate, so this process is
+                // never launched. If launch wins, renderer is assigned only
+                // after the process is running and is safe to terminate.
+                guard self.requestID == request,
+                      self.preparing,
+                      self.startupGate.canLaunch(request) else { return false }
+                do {
+                    try process.run()
+                    self.renderer = process
+                    return true
+                } catch {
+                    self.startPlayer(at: output, succeeded: false, request: request)
+                    return false
+                }
+            }
+            guard launched else { return }
+            process.waitUntilExit()
+            let succeeded = process.terminationStatus == 0
+            await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }
+        }
+    }
+
+    func pause() -> Bool {
+        guard player?.isPlaying == true else { return false }
+        player?.pause()
+        paused = true
+        return true
+    }
+    func resume() -> Bool {
+        guard paused else { return false }
+        player?.play()
+        paused = false
+        return true
+    }
+    func stop() -> Bool {
+        guard isSpeaking else { return false }
+        startupGate.cancel(requestID)
+        renderer?.terminate()
+        renderer = nil
+        paused = false
+        player?.stop()
+        preparing = false
+        finish(false)
+        return true
+    }
+
+    private func startPlayer(at url: URL, succeeded: Bool, request: UUID) {
+        guard requestID == request else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        renderer = nil
+        preparing = false
+        guard succeeded else { finish(false); return }
+        do {
+            let audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer.delegate = self
+            player = audioPlayer
+            audioPlayer.play()
+        } catch { finish(false) }
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { finish(flag) }
+
+    private func finish(_ completed: Bool) {
+        guard let id = briefID else { return }
+        let finishedRequest = requestID
+        paused = false
+        preparing = false
+        player = nil
+        if let url = audioURL { try? FileManager.default.removeItem(at: url) }
+        audioURL = nil
+        briefID = nil
+        requestID = nil
+        startupGate.cancel(finishedRequest)
+        let callback = completion
+        completion = nil
+        callback?(id, completed)
+    }
 }
 
 private enum InboxTab: Hashable {
@@ -49,10 +227,10 @@ final class InboxStore: ObservableObject {
 
     private let runtimeScript: String
     private let changeTokenPath: String
-    private let playbackTokenPath: String
     private var inboxWatcher: DispatchSourceFileSystemObject?
-    private var playbackWatcher: DispatchSourceFileSystemObject?
     private var pendingRefresh: DispatchWorkItem?
+    private let nativeSpeech = NativeSpeech()
+    private var suppressedAutomaticBriefIDs = Set<Int>()
 
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -60,14 +238,11 @@ final class InboxStore: ObservableObject {
             .map { "\($0)/agent-voice-inbox.py" }
             ?? "\(home)/.agent-voice-inbox/agent-voice-inbox.py"
         changeTokenPath = "\(home)/.agent-voice-inbox/inbox.changed"
-        playbackTokenPath = "\(home)/.agent-voice-inbox/playback.changed"
         watchInboxChanges()
-        watchPlaybackChanges()
     }
 
     deinit {
         inboxWatcher?.cancel()
-        playbackWatcher?.cancel()
     }
 
     func refresh() {
@@ -77,13 +252,12 @@ final class InboxStore: ObservableObject {
                 let decoded = try JSONDecoder().decode([InboxBrief].self, from: data)
                 let projectsData = try Self.run(runtimeScript, ["inbox", "projects", "--json"])
                 let decodedProjects = try JSONDecoder().decode([InboxProject].self, from: projectsData)
-                let playbackData = try Self.run(runtimeScript, ["inbox", "playback-status", "--json"])
-                let decodedPlayback = try JSONDecoder().decode(PlaybackStatus?.self, from: playbackData)
                 await MainActor.run {
                     self.briefs = decoded
                     self.projects = decodedProjects
-                    self.playback = decodedPlayback
+                    self.playback = self.nativeSpeech.isSpeaking ? PlaybackStatus(paused: self.nativeSpeech.isPaused) : nil
                     self.errorMessage = nil
+                    self.startNextAutomaticBrief()
                 }
             } catch {
                 await MainActor.run { self.errorMessage = error.localizedDescription }
@@ -92,7 +266,9 @@ final class InboxStore: ObservableObject {
     }
 
     func play(_ brief: InboxBrief) {
-        runAction(["inbox", "play", "--id", String(brief.id)])
+        guard playbackIsAllowed(for: brief, reportMute: true) else { return }
+        suppressedAutomaticBriefIDs.remove(brief.id)
+        startSpeech(brief)
     }
 
     func discard(_ brief: InboxBrief) {
@@ -100,7 +276,15 @@ final class InboxStore: ObservableObject {
     }
 
     func controlPlayback(_ action: String) {
-        runAction(["inbox", "playback", action])
+        switch action {
+        case "pause":
+            if nativeSpeech.pause() { playback = PlaybackStatus(paused: true) }
+        case "resume":
+            if nativeSpeech.resume() { playback = PlaybackStatus(paused: false) }
+        default:
+            _ = nativeSpeech.stop()
+            playback = nil
+        }
     }
 
     func setMode(project: String, mode: String) {
@@ -159,12 +343,43 @@ final class InboxStore: ObservableObject {
         }
     }
 
-    private func watchInboxChanges() {
-        watchChangeToken(changeTokenPath, assign: { self.inboxWatcher = $0 })
+    private func startSpeech(_ brief: InboxBrief) {
+        guard !nativeSpeech.isSpeaking else { return }
+        nativeSpeech.speak(brief) { [weak self] id, completed in
+            guard let self else { return }
+            if completed {
+                self.runAction(["inbox", "mark-heard", "--id", String(id)])
+                return
+            }
+            self.suppressedAutomaticBriefIDs.insert(id)
+            self.playback = nil
+            self.refresh()
+        }
+        playback = PlaybackStatus(paused: false)
     }
 
-    private func watchPlaybackChanges() {
-        watchChangeToken(playbackTokenPath, assign: { self.playbackWatcher = $0 })
+    private func startNextAutomaticBrief() {
+        guard !nativeSpeech.isSpeaking else { return }
+        if let brief = briefs.filter({
+            $0.isUnread
+                && $0.delivery_mode == "speak"
+                && !suppressedAutomaticBriefIDs.contains($0.id)
+                && playbackIsAllowed(for: $0, reportMute: false)
+        }).last {
+            startSpeech(brief)
+        }
+    }
+
+    private func playbackIsAllowed(for brief: InboxBrief, reportMute: Bool) -> Bool {
+        guard ProviderMuteState.allowsPlayback(provider: brief.provider) else { return true }
+        if reportMute {
+            errorMessage = "\(brief.provider.capitalized) playback is muted. Unmute it before playing this brief."
+        }
+        return false
+    }
+
+    private func watchInboxChanges() {
+        watchChangeToken(changeTokenPath, assign: { self.inboxWatcher = $0 })
     }
 
     private func watchChangeToken(

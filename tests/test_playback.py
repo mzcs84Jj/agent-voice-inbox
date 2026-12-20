@@ -59,6 +59,28 @@ class PlaybackControlTests(unittest.TestCase):
                 finally:
                     server.close()
 
+    def test_stop_resumes_a_paused_process_group_before_terminating_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "inbox.sqlite3"
+            process = FakeProcess()
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False), patch.object(
+                playback.os, "killpg"
+            ) as killpg:
+                server = playback.PlaybackControlServer(process, "session-a")
+                server.start()
+                try:
+                    self.assertTrue(playback.control_active_playback("pause"))
+                    self.assertTrue(playback.control_active_playback("stop"))
+                finally:
+                    server.close()
+            self.assertEqual(
+                killpg.call_args_list[-2:],
+                [
+                    ((process.pid, signal.SIGCONT),),
+                    ((process.pid, signal.SIGTERM),),
+                ],
+            )
+
     def test_stale_or_reused_pid_has_no_control_socket_and_is_discarded(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "inbox.sqlite3"
@@ -89,10 +111,31 @@ class PlaybackControlTests(unittest.TestCase):
             process = FakeProcess()
             with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False), patch.object(
                 playback.subprocess, "Popen", return_value=process
-            ):
-                self.assertEqual(playback.run_active_process(["say"], "Brief."), 0)
+            ), patch.object(playback.platform, "system", return_value="Linux"):
+                self.assertEqual(playback.run_active_process(["speech"], "Brief."), 0)
             self.assertEqual(process.text, "Brief.")
             self.assertIsNone(playback._read_active_playback())
+
+    def test_speech_process_starts_in_its_own_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "inbox.sqlite3"
+            process = FakeProcess()
+            with patch.dict(os.environ, {"AGENT_VOICE_INBOX_DB": str(database)}, clear=False), patch.object(
+                playback.subprocess, "Popen", return_value=process
+            ) as popen, patch.object(playback.platform, "system", return_value="Linux"):
+                playback.run_active_process(["speech"], "Brief.")
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
+    def test_macos_speech_renders_then_plays_the_local_audio_file(self):
+        renderer = FakeProcess()
+        player = FakeProcess()
+        with patch.object(playback.platform, "system", return_value="Darwin"), patch.object(
+            playback.subprocess, "Popen", side_effect=[renderer, player]
+        ) as popen:
+            self.assertEqual(playback.run_active_process(["say", "-r", "190"], "Brief."), 0)
+        self.assertEqual(renderer.text, "Brief.")
+        self.assertEqual(player.text, "")
+        self.assertEqual(popen.call_args_list[1].args[0][0], "afplay")
 
     def test_socket_path_stays_short_for_a_long_database_path(self):
         with tempfile.TemporaryDirectory() as directory:

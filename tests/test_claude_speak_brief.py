@@ -77,7 +77,7 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
             voice_brief, "speak_detached", return_value=False
         ) as speak, patch.object(voice_brief, "mark_heard") as mark_heard:
             voice_brief.deliver("/project", "Brief atual.")
-        speak.assert_called_once_with("Brief atual.", brief_id=17)
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_delivery_leaves_heard_state_to_the_playback_worker(self):
@@ -85,27 +85,22 @@ class ClaudeVoiceBriefTests(unittest.TestCase):
             voice_brief, "speak_detached"
         ) as speak, patch.object(voice_brief, "mark_heard") as mark_heard:
             voice_brief.deliver("/project", "Brief atual.")
-        speak.assert_called_once_with("Brief atual.", brief_id=17)
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
-    def test_playback_worker_delegates_heard_state_to_speech(self):
+    def test_legacy_playback_commands_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
-            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
-                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
-            ), patch.object(voice_brief, "speak", return_value=False), patch.object(
-                voice_brief, "mark_heard"
-            ) as mark_heard:
-                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
-            mark_heard.assert_not_called()
-
-            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
-                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
-            ), patch.object(voice_brief, "speak", return_value=True), patch.object(
-                voice_brief, "mark_heard"
-            ) as mark_heard:
-                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
-            mark_heard.assert_not_called()
+            for command in (["--repeat"], ["--speak", "Brief atual."], ["--test", "Teste."]):
+                output = io.StringIO()
+                with patch.object(voice_brief, "STATE_DIR", state), patch.object(
+                    sys, "stderr", output
+                ), patch.object(voice_brief, "speak") as speak, patch.object(
+                    voice_brief, "remember_mute_path"
+                ):
+                    self.assertEqual(voice_brief.main(command), 1)
+                self.assertIn("playback is handled by the macOS app", output.getvalue())
+                speak.assert_not_called()
 
     def test_successful_speech_marks_pending_brief_inside_playback(self):
         with tempfile.TemporaryDirectory() as directory:

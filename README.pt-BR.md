@@ -99,8 +99,8 @@ idioma do brief. `VOICE_BRIEF_LOCALE` controla o idioma dos avisos do sistema.
 
 ## Voz natural do macOS
 
-Por padrão, os hooks chamam `say` sem definir uma voz para usar a voz do
-sistema. Escolha uma voz Siri natural em **System Settings → Accessibility →
+O app da Inbox chama `say` sem definir uma voz para usar a voz do sistema.
+Escolha uma voz Siri natural em **System Settings → Accessibility →
 Spoken Content → System Voice**. As vozes Siri funcionam pelo sistema, não por
 uma seleção explícita com `-v`.
 
@@ -108,7 +108,9 @@ uma seleção explícita com `-v`.
 
 Todo brief é registrado localmente. Projetos novos usam **Inbox** por padrão,
 guardando sem tocar imediatamente. Em **Projects**, escolha **Speak** quando
-quiser que um projeto reproduza o brief assim que ele chegar.
+quiser que um projeto reproduza o brief assim que ele chegar. O modo Speak é
+controlado pelo app da barra de menu, que deve permanecer aberto para tocar
+automaticamente.
 
 O app separa briefs não ouvidos na **Inbox** e briefs já tocados no
 **Histórico**. Use **Play** para ouvir e mover o item ao Histórico, **Show
@@ -117,14 +119,19 @@ guarda os últimos 30 dias e até 100 briefs por projeto. O indicador de não
 ouvidos atualiza por uma notificação local do sistema de arquivos; ele não
 consulta o banco em intervalos fixos.
 
-A reprodução é serializada entre Claude, Codex e o Play manual. Se um brief
-chegar enquanto outro áudio estiver falando, o worker local aguarda e só inicia
-depois que o áudio atual terminar. Um brief só vai para o Histórico quando a
-própria reprodução for concluída com sucesso.
+O app macOS é o único responsável pela reprodução de Claude, Codex e Play
+manual. Ele gera um arquivo temporário local com a voz do sistema macOS e usa o
+player nativo para os controles de reprodução. O arquivo é apagado quando a fala
+termina. Um brief só vai para o Histórico quando a própria reprodução for
+concluída com sucesso.
 
 Enquanto um áudio estiver tocando, o app mostra **Pause**, **Resume** e
 **Stop**. Stop interrompe o áudio atual sem marcá-lo como ouvido; por isso, o
 brief continua na Inbox. Ele não descarta os demais briefs.
+
+Os flags de mute já existentes de Claude e Codex continuam sendo respeitados
+pelo app. Um provider mutado não inicia reprodução automática ou manual até
+ser desmutado pelo comando `--unmute` daquele provider.
 
 ## App de inbox (macOS)
 

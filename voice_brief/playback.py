@@ -2,9 +2,11 @@
 
 import json
 import os
+import platform
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import uuid
 from contextlib import contextmanager
@@ -171,11 +173,24 @@ class PlaybackControlServer:
             signals = {"pause": signal.SIGSTOP, "resume": signal.SIGCONT, "stop": signal.SIGTERM}
             if action not in signals:
                 return {"active": False}
-            self.process.send_signal(signals[action])
+            if action == "stop" and self.state["paused"]:
+                # SIGTERM remains pending for a stopped process. Continue the
+                # playback group first so Stop always takes effect.
+                self._signal_process_group(signal.SIGCONT)
+            self._signal_process_group(signals[action])
             if action != "stop":
                 self.state["paused"] = action == "pause"
                 _write_active_playback(self.state)
             return {"active": True, "pid": self.process.pid, "paused": self.state["paused"]}
+
+    def _signal_process_group(self, value: signal.Signals) -> None:
+        """Control `say` and every child it owns, not only its launcher."""
+        try:
+            os.killpg(self.process.pid, value)
+        except (AttributeError, ProcessLookupError, PermissionError, OSError):
+            # Unit-test doubles and older callers may not run in a dedicated
+            # group. The direct signal still preserves their previous behavior.
+            self.process.send_signal(value)
 
 
 @contextmanager
@@ -206,8 +221,38 @@ def _terminate_process(process: subprocess.Popen) -> None:
 
 
 def run_active_process(command: Sequence[str], text: str) -> int:
-    """Run one speech command and make its exact child PID controllable."""
-    process = subprocess.Popen(list(command), stdin=subprocess.PIPE, text=True)
+    """Run speech and make the process that emits audio controllable."""
+    if platform.system() == "Darwin" and command and command[0] == "say":
+        return _run_macos_speech(command, text)
+    return _run_controllable_process(command, text)
+
+
+def _run_macos_speech(command: Sequence[str], text: str) -> int:
+    """Render with `say`, then control the actual local audio player.
+
+    macOS may keep speaking through an internal service after the `say` launcher
+    has received a signal. Rendering an ephemeral AIFF first lets Pause and Stop
+    address `afplay`, the process that owns the audible playback.
+    """
+    with tempfile.TemporaryDirectory(prefix="agent-voice-inbox-") as directory:
+        audio_path = Path(directory) / "brief.aiff"
+        renderer = subprocess.Popen(
+            [*command, "-o", str(audio_path)],
+            stdin=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        renderer.communicate(text)
+        if renderer.returncode:
+            return renderer.returncode
+        return _run_controllable_process(["afplay", str(audio_path)], "")
+
+
+def _run_controllable_process(command: Sequence[str], text: str) -> int:
+    """Run one local audio process in a dedicated controllable group."""
+    # A dedicated group lets Pause and Stop reach the macOS speech worker that
+    # `say` may launch below its own process.
+    process = subprocess.Popen(list(command), stdin=subprocess.PIPE, text=True, start_new_session=True)
     with active_playback_process(process):
         process.communicate(text)
     return process.returncode

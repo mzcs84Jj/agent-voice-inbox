@@ -2,11 +2,14 @@ import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
+
+from voice_brief import mute as mute_state
 
 
 MODULE_PATH = Path(__file__).parents[1] / "codex" / "speak-brief.py"
@@ -16,6 +19,31 @@ SPEC.loader.exec_module(voice_brief)
 
 
 class CodexVoiceBriefTests(unittest.TestCase):
+    def test_default_environment_hook_preserves_custom_mute_registration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            custom_state = root / "custom-state"
+            default_state = root / "default-state"
+            registry = root / "shared" / "codex"
+            disabled_payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
+            with patch.object(mute_state, "state_file", return_value=registry), patch.object(
+                voice_brief, "STATE_DIR", custom_state
+            ), patch.object(voice_brief, "MUTED", custom_state / "muted"):
+                voice_brief.main(["--mute"])
+
+            with patch.object(mute_state, "state_file", return_value=registry), patch.object(
+                voice_brief, "STATE_DIR", default_state
+            ), patch.object(voice_brief, "MUTED", default_state / "muted"), patch.object(
+                voice_brief, "project_is_enabled", return_value=False
+            ), patch("sys.stdin", io.StringIO(disabled_payload)):
+                voice_brief.main(["--hook"])
+
+            self.assertEqual(
+                mute_state._read_mute_paths(registry),
+                [str(custom_state / "muted"), str(default_state / "muted")],
+            )
+            self.assertTrue((custom_state / "muted").exists())
+
     def test_permission_notification_requires_an_activated_project(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = json.dumps({"hook_event_name": "PermissionRequest", "cwd": directory})
@@ -87,7 +115,7 @@ Pergunta.
         self.assertEqual(voice_brief.extract_brief("Resposta.\n<!-- NO_AUDIO -->"), "")
         self.assertEqual(voice_brief.extract_brief("Resposta.\n[[NO_AUDIO]]"), "")
 
-    def test_automatic_speech_receives_its_own_brief(self):
+    def test_legacy_playback_commands_are_rejected(self):
         original = (
             voice_brief.STATE_DIR,
             voice_brief.LAST_BRIEF,
@@ -102,14 +130,14 @@ Pergunta.
             voice_brief.MUTED = state / "muted"
             voice_brief.RECENT_DELIVERY = state / "recent-delivery.json"
             voice_brief.DELIVERY_LOCK = state / "delivery.lock"
-            with patch.object(voice_brief.subprocess, "Popen") as popen:
-                voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
-                command = popen.call_args.args[0]
-                self.assertIn("--speak", command)
-                self.assertEqual(command[command.index("--speak") + 1], "Brief atual.")
-                self.assertIn("--remember", command)
-                voice_brief.speak_detached("Brief atual.", dedupe_key="Stop:turn-1")
-                self.assertEqual(popen.call_count, 1)
+            for command in (["--repeat"], ["--speak", "Brief atual."], ["--test", "Teste."]):
+                output = io.StringIO()
+                with patch.object(sys, "stderr", output), patch.object(voice_brief, "speak") as speak, patch.object(
+                    voice_brief, "remember_mute_path"
+                ):
+                    self.assertEqual(voice_brief.main(command), 1)
+                self.assertIn("playback is handled by the macOS app", output.getvalue())
+                speak.assert_not_called()
         (
             voice_brief.STATE_DIR,
             voice_brief.LAST_BRIEF,
@@ -133,9 +161,7 @@ Pergunta.
             voice_brief, "mark_heard"
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
-        speak.assert_called_once_with(
-            "Brief atual.", remember=True, dedupe_key="Stop:turn-1", deduplicate=False, brief_id=17
-        )
+        speak.assert_not_called()
         mark_heard.assert_not_called()
 
     def test_delivery_leaves_heard_state_to_the_playback_worker(self):
@@ -145,33 +171,8 @@ Pergunta.
             voice_brief, "mark_heard"
         ) as mark_heard:
             voice_brief.deliver("/project", "Brief atual.", "brief", "Stop:turn-1")
-        speak.assert_called_once_with(
-            "Brief atual.",
-            remember=True,
-            dedupe_key="Stop:turn-1",
-            deduplicate=False,
-            brief_id=17,
-        )
+        speak.assert_not_called()
         mark_heard.assert_not_called()
-
-    def test_playback_worker_delegates_heard_state_to_speech(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory)
-            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
-                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
-            ), patch.object(voice_brief, "speak", return_value=False), patch.object(
-                voice_brief, "mark_heard"
-            ) as mark_heard:
-                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
-            mark_heard.assert_not_called()
-
-            with patch.object(voice_brief, "STATE_DIR", state), patch.object(
-                voice_brief, "LAST_BRIEF", state / "last-brief.txt"
-            ), patch.object(voice_brief, "speak", return_value=True), patch.object(
-                voice_brief, "mark_heard"
-            ) as mark_heard:
-                voice_brief.main(["--speak", "Brief atual.", "--brief-id", "17"])
-            mark_heard.assert_not_called()
 
     def test_successful_speech_marks_pending_brief_inside_playback(self):
         with tempfile.TemporaryDirectory() as directory:

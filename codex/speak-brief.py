@@ -28,6 +28,7 @@ elif PACKAGE_HOME.is_dir():
 from voice_brief.core import clean, extract_audio_brief, project_is_enabled
 from voice_brief.inbox import mark_heard, pending_brief_body, record
 from voice_brief.locales import message, resolve_locale
+from voice_brief.mute import remember_mute_path, set_muted
 from voice_brief.playback import playback_lock, run_active_process
 
 STATE_DIR = Path(os.environ.get("VOICE_BRIEF_STATE_DIR", Path.home() / ".codex" / "voice-brief"))
@@ -136,16 +137,8 @@ def deliver(cwd: str, text: str, kind: str, dedupe_key: str) -> None:
     try:
         brief_id, mode, _ = record("codex", cwd, text, kind)
     except (OSError, ValueError):
-        speak_detached(text, remember=kind == "brief", dedupe_key=dedupe_key, deduplicate=False)
         return
-    if mode == "speak":
-        speak_detached(
-            text,
-            remember=kind == "brief",
-            dedupe_key=dedupe_key,
-            deduplicate=False,
-            brief_id=brief_id,
-        )
+    # The macOS inbox app owns native playback for projects in Speak mode.
 
 
 def handle_hook() -> None:
@@ -183,28 +176,21 @@ def optional_brief_id(argv: list[str]) -> Optional[int]:
 def main(argv: list[str]) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if "--hook" in argv:
+        remember_mute_path("codex", MUTED)
         handle_hook()
         print("{}")
-    elif "--repeat" in argv and LAST_BRIEF.exists():
-        speak(LAST_BRIEF.read_text(encoding="utf-8"))
-    elif "--speak" in argv:
-        index = argv.index("--speak")
-        text = argv[index + 1] if index + 1 < len(argv) else ""
-        brief_id = optional_brief_id(argv)
-        if speak(text, brief_id=brief_id, mark_on_success=brief_id is not None):
-            if "--remember" in argv:
-                LAST_BRIEF.write_text(text, encoding="utf-8")
+    elif any(flag in argv for flag in ("--repeat", "--speak", "--test")):
+        print("Agent Voice Inbox: playback is handled by the macOS app.", file=sys.stderr)
+        return 1
     elif "--mute" in argv:
-        MUTED.touch()
+        set_muted("codex", MUTED, True)
         print(message(LOCALE, "voice_off"))
     elif "--unmute" in argv:
-        MUTED.unlink(missing_ok=True)
+        set_muted("codex", MUTED, False)
         print(message(LOCALE, "voice_on"))
     elif "--status" in argv:
+        remember_mute_path("codex", MUTED)
         print(message(LOCALE, "status", state=message(LOCALE, "off" if MUTED.exists() else "on"), last=message(LOCALE, "available" if LAST_BRIEF.exists() else "none")))
-    elif "--test" in argv:
-        index = argv.index("--test")
-        speak(argv[index + 1] if index + 1 < len(argv) else message(LOCALE, "test"))
     return 0
 
 

@@ -326,11 +326,8 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
     elif args.action == "set-all-mode":
         set_all_delivery_modes(args.mode)
     elif args.action == "play":
-        try:
-            play(args.id)
-        except (RuntimeError, ValueError) as error:
-            print(f"Agent Voice Inbox: {error}", file=sys.stderr)
-            return 1
+        print("Agent Voice Inbox: manual playback is handled by the macOS app.", file=sys.stderr)
+        return 1
     elif args.action == "mark-heard":
         mark_heard(args.id)
     elif args.action == "discard":
@@ -344,9 +341,8 @@ def command(argv: Optional[Sequence[str]] = None) -> int:
         else:
             print("idle")
     elif args.action == "playback":
-        if not control_active_playback(args.action):
-            print("No active playback.", file=sys.stderr)
-            return 1
+        print("Agent Voice Inbox: playback controls are handled by the macOS app.", file=sys.stderr)
+        return 1
     return 0
 
 

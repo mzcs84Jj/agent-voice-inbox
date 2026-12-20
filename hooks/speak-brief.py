@@ -186,7 +186,6 @@ def deliver(cwd: str, text: str, kind: str = "brief") -> None:
     try:
         brief_id, mode, _ = record("claude", cwd, text, kind)
     except (OSError, ValueError):
-        speak_detached(text)
         return
     # The macOS inbox app owns native playback for projects in Speak mode.
     # Keeping hooks to storage only makes Pause, Resume, and Stop reliable.

@@ -43,6 +43,8 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
     private var paused = false
     private var preparing = false
     private var audioURL: URL?
+    private var renderer: Process?
+    private var requestID: UUID?
 
     var isSpeaking: Bool { preparing || player?.isPlaying == true || paused }
     var isPaused: Bool { paused }
@@ -53,14 +55,17 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
 
     func speak(_ brief: InboxBrief, completion: @escaping (Int, Bool) -> Void) {
         guard !isSpeaking else { return }
+        let request = UUID()
+        requestID = request
         briefID = brief.id
         self.completion = completion
         preparing = true
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("agent-voice-\(UUID().uuidString).aiff")
         audioURL = output
         let text = brief.body
+        let process = Process()
+        renderer = process
         Task.detached {
-            let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             // With no explicit voice, `say` uses the user's system speech voice,
             // including the natural Siri voice selected in macOS settings.
@@ -69,9 +74,9 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
                 try process.run()
                 process.waitUntilExit()
                 let succeeded = process.terminationStatus == 0
-                await MainActor.run { self.startPlayer(at: output, succeeded: succeeded) }
+                await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }
             } catch {
-                await MainActor.run { self.startPlayer(at: output, succeeded: false) }
+                await MainActor.run { self.startPlayer(at: output, succeeded: false, request: request) }
             }
         }
     }
@@ -90,6 +95,8 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
     }
     func stop() -> Bool {
         guard isSpeaking else { return false }
+        renderer?.terminate()
+        renderer = nil
         paused = false
         player?.stop()
         preparing = false
@@ -97,7 +104,12 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
         return true
     }
 
-    private func startPlayer(at url: URL, succeeded: Bool) {
+    private func startPlayer(at url: URL, succeeded: Bool, request: UUID) {
+        guard requestID == request else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        renderer = nil
         preparing = false
         guard succeeded else { finish(false); return }
         do {
@@ -118,6 +130,7 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
         if let url = audioURL { try? FileManager.default.removeItem(at: url) }
         audioURL = nil
         briefID = nil
+        requestID = nil
         let callback = completion
         completion = nil
         callback?(id, completed)
@@ -141,6 +154,7 @@ final class InboxStore: ObservableObject {
     private var inboxWatcher: DispatchSourceFileSystemObject?
     private var pendingRefresh: DispatchWorkItem?
     private let nativeSpeech = NativeSpeech()
+    private var suppressedAutomaticBriefIDs = Set<Int>()
 
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -176,6 +190,7 @@ final class InboxStore: ObservableObject {
     }
 
     func play(_ brief: InboxBrief) {
+        suppressedAutomaticBriefIDs.remove(brief.id)
         startSpeech(brief)
     }
 
@@ -255,7 +270,11 @@ final class InboxStore: ObservableObject {
         guard !nativeSpeech.isSpeaking else { return }
         nativeSpeech.speak(brief) { [weak self] id, completed in
             guard let self else { return }
-            if completed { self.runAction(["inbox", "mark-heard", "--id", String(id)]) }
+            if completed {
+                self.runAction(["inbox", "mark-heard", "--id", String(id)])
+                return
+            }
+            self.suppressedAutomaticBriefIDs.insert(id)
             self.playback = nil
             self.refresh()
         }
@@ -264,7 +283,7 @@ final class InboxStore: ObservableObject {
 
     private func startNextAutomaticBrief() {
         guard !nativeSpeech.isSpeaking else { return }
-        if let brief = briefs.filter({ $0.isUnread && $0.delivery_mode == "speak" }).last {
+        if let brief = briefs.filter({ $0.isUnread && $0.delivery_mode == "speak" && !suppressedAutomaticBriefIDs.contains($0.id) }).last {
             startSpeech(brief)
         }
     }

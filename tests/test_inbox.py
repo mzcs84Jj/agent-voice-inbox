@@ -134,7 +134,7 @@ class InboxTests(unittest.TestCase):
                     inbox, "run_active_process", return_value=1
                 ), redirect_stderr(output):
                     self.assertEqual(inbox.command(["play", "--id", str(brief_id)]), 1)
-                self.assertIn("Agent Voice Inbox: local speech failed with exit code 1", output.getvalue())
+                self.assertIn("manual playback is handled by the macOS app", output.getvalue())
                 item = next(item for item in inbox.list_briefs() if item.id == brief_id)
                 self.assertIsNone(item.heard_at)
 

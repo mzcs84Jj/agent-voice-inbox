@@ -371,7 +371,7 @@ final class InboxStore: ObservableObject {
     }
 
     private func playbackIsAllowed(for brief: InboxBrief, reportMute: Bool) -> Bool {
-        guard ProviderMuteState.allowsPlayback(provider: brief.provider) else { return true }
+        guard !ProviderMuteState.allowsPlayback(provider: brief.provider) else { return true }
         if reportMute {
             errorMessage = "\(brief.provider.capitalized) playback is muted. Unmute it before playing this brief."
         }

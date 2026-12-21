@@ -28,6 +28,14 @@ import Foundation
     #expect(!ProviderMuteState.isMuted(provider: "codex", home: home))
 }
 
+@Test func unmutedProviderAllowsPlayback() throws {
+    let home = try temporaryHome()
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    #expect(ProviderMuteState.allowsPlayback(provider: "claude", home: home))
+    #expect(ProviderMuteState.allowsPlayback(provider: "codex", home: home))
+}
+
 @Test func codexMuteFlagBlocksCodexPlayback() throws {
     let home = try temporaryHome()
     defer { try? FileManager.default.removeItem(at: home) }

@@ -12,6 +12,18 @@ import Foundation
     #expect(!gate.canLaunch(request))
 }
 
+@MainActor
+@Test func stoppingSpeechDuringPreparationKeepsAppRunning() async {
+    let speech = NativeSpeech()
+    let brief = InboxBrief(id: 1, provider: "codex", project_path: "/tmp", kind: "brief", body: "O código precisa de aprovação.", created_at: 0, heard_at: nil, discarded_at: nil, delivery_mode: "speak")
+    var completed: Bool?
+    speech.speak(brief) { _, success in completed = success }
+    #expect(speech.stop())
+    #expect(completed == false)
+    await Task.yield()
+    #expect(!speech.isSpeaking)
+}
+
 @Test func claudeMuteFlagBlocksClaudePlayback() throws {
     let home = try temporaryHome()
     defer { try? FileManager.default.removeItem(at: home) }

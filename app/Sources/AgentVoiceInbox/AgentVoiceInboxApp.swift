@@ -129,7 +129,11 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             // With no explicit voice, `say` uses the user's system speech voice,
             // including the natural Siri voice selected in macOS settings.
-            process.arguments = ["-r", rate, "-o", output.path, text]
+            // Send text as UTF-8 through stdin so accented characters do not
+            // depend on how the GUI process encodes command-line arguments.
+            let input = Pipe()
+            process.standardInput = input
+            process.arguments = ["-r", rate, "-o", output.path, "-f", "-"]
             let launched = await MainActor.run { () -> Bool in
                 // This check and Process.run() are serialized with stop().
                 // A Stop that wins first clears the gate, so this process is
@@ -148,6 +152,12 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
                 }
             }
             guard launched else { return }
+            do {
+                try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
+                try input.fileHandleForWriting.close()
+            } catch {
+                try? input.fileHandleForWriting.close()
+            }
             process.waitUntilExit()
             let succeeded = process.terminationStatus == 0
             await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }

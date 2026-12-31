@@ -129,11 +129,17 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             // With no explicit voice, `say` uses the user's system speech voice,
             // including the natural Siri voice selected in macOS settings.
-            // Send text as UTF-8 through stdin so accented characters do not
-            // depend on how the GUI process encodes command-line arguments.
-            let input = Pipe()
-            process.standardInput = input
-            process.arguments = ["-r", rate, "-o", output.path, "-f", "-"]
+            // A UTF-8 file preserves accents without writing to a pipe that
+            // Stop can close while the renderer is starting.
+            let input = output.appendingPathExtension("txt")
+            defer { try? FileManager.default.removeItem(at: input) }
+            do {
+                try Data(text.utf8).write(to: input, options: .atomic)
+            } catch {
+                await MainActor.run { self.startPlayer(at: output, succeeded: false, request: request) }
+                return
+            }
+            process.arguments = ["-r", rate, "-o", output.path, "-f", input.path]
             let launched = await MainActor.run { () -> Bool in
                 // This check and Process.run() are serialized with stop().
                 // A Stop that wins first clears the gate, so this process is
@@ -152,12 +158,6 @@ final class NativeSpeech: NSObject, @preconcurrency AVAudioPlayerDelegate {
                 }
             }
             guard launched else { return }
-            do {
-                try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
-                try input.fileHandleForWriting.close()
-            } catch {
-                try? input.fileHandleForWriting.close()
-            }
             process.waitUntilExit()
             let succeeded = process.terminationStatus == 0
             await MainActor.run { self.startPlayer(at: output, succeeded: succeeded, request: request) }
